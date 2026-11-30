@@ -1,5 +1,8 @@
+using System.Reflection;
 using System.Text;
 using AsmResolver.DotNet;
+using AssetRipper.Assets;
+using AssetRipper.Assets.Traversal;
 using AssetRipper.Import.AssetCreation;
 using AssetRipper.Import.Logging;
 using AssetRipper.Import.Structure.Assembly;
@@ -16,6 +19,17 @@ namespace RipPatch.Patches;
 /// <summary>
 /// MonoBehaviour 读取补丁：标准读取失败后用容错模式重试（缺失字段给默认值），
 /// 容错也失败时写诊断文件，并对读取失败日志按脚本类型限流。
+///
+/// <para><b>容错之后还要修一次。</b>容错重读的结果通常是「读歪的」：嵌套结构读到一半
+/// 才越界，这一层已经按错误的布局读过一遍，二进制里还剩下对不上的字节。上游导出时
+/// 遇到这种结构直接抛 <c>NotImplementedException</c>（<c>SerializableValue.WalkEditor</c>
+/// 的 ArrayDepth=2 分支只是空壳），<b>整个工程就此作废</b>——实测
+/// <c>SpookyMatch.Board</c> 让一个 2.5 万条资源的工程在 6536/25057 处整体失败。</para>
+///
+/// <para>所以这里在两侧各补一道：读取侧（<see cref="CompletePartiallyReadStructure"/>）
+/// 把容错读歪的结构修成「字段可遍历」；导出侧（<see cref="WalkEditor_Resilient"/> +
+/// <see cref="WalkEditor_ArrayDepth2"/>）保证任何一个字段走不下去时只跳过它，
+/// 不连累整个导出。</para>
 /// </summary>
 internal static class MonoBehaviourReadPatch
 {
@@ -39,7 +53,16 @@ internal static class MonoBehaviourReadPatch
     [ThreadStatic]
     private static bool t_lenientReadMode;
 
-    /// <summary>防重入：容错重读自身也会走 <c>LoadStructure</c> 的 Postfix。</summary>
+    /// <summary>
+    /// 这一次容错重读里抛过异常的结构，<b>由内向外</b>排列（最内层在最前）。
+    ///
+    /// <para>越界总是先发生在最内层：外层自己读得很顺，是「嵌套字段读到一半失败」。
+    /// 修尾巴要从最内层开始，每层各自交代掉剩余字段，所以整个栈都要留下。</para>
+    /// </summary>
+    [ThreadStatic]
+    private static List<SerializableStructure>? t_failedStructures;
+
+    /// <summary>防重入：容错重读自身也会走 <c>LoadStructure</c> 的 Postfix / Finalizer。</summary>
     [ThreadStatic]
     private static bool t_lenientRetryInProgress;
 
@@ -47,6 +70,9 @@ internal static class MonoBehaviourReadPatch
     private static int s_lenientAttempts;
     private static int s_lenientSucceeded;
     private static int s_lenientFailed;
+
+    /// <summary>导出时被跳过的字段数（不报一句就没人知道究竟丢了多少）。</summary>
+    private static int s_skippedFields;
 
     private static readonly HashSet<string> LoggedFailures = new();
     private static readonly object LoggedFailuresLock = new();
@@ -59,14 +85,19 @@ internal static class MonoBehaviourReadPatch
     public static void ReportLenientStats()
     {
         (int attempts, int succeeded, int failed) = LenientStats;
-        if (attempts == 0)
+        int skipped = Volatile.Read(ref s_skippedFields);
+        if (attempts == 0 && skipped == 0)
         {
             return;
         }
         Console.WriteLine(
             $"[MonoBehaviourRead] lenient retry: attempts={attempts} " +
-            $"recovered={succeeded} failed={failed}");
+            $"recovered={succeeded} failed={failed} fieldsSkipped={skipped}");
     }
+
+    // ------------------------------------------------------------------
+    // 读取侧
+    // ------------------------------------------------------------------
 
     /// <summary>
     /// Harmony Prefix: 容错模式下，SerializableStructure.TryRead 直接调用 Read 并捕获异常
@@ -88,6 +119,8 @@ internal static class MonoBehaviourReadPatch
         }
         catch (Exception ex)
         {
+            // 记下失败点，交给 Finalizer 逐字段修尾巴。
+            (t_failedStructures ??= new()).Add(__instance);
             // 部分读取：缺失字段保持默认值。异常必须可见——静默吞掉会让
             // 「容错到底救回来的是什么」永远无从判断。
             Console.WriteLine(
@@ -101,7 +134,8 @@ internal static class MonoBehaviourReadPatch
     /// <summary>
     /// Harmony Postfix: 标准读取失败后，用容错模式重新读取（尽量读，缺失字段给默认值）。
     /// </summary>
-    [PatchMethod(typeof(UnloadedStructure), "LoadStructure", PatchType = PatchType.Postfix)]
+    [PatchMethod(typeof(UnloadedStructure), nameof(UnloadedStructure.LoadStructure), PatchType = PatchType.Postfix,
+        Priority = HarmonyLib.Priority.HigherThanNormal)]
     public static void LenientRetryPostfix(UnloadedStructure __instance, ref SerializableStructure? __result)
     {
         if (__result is not null || t_lenientRetryInProgress)
@@ -109,26 +143,37 @@ internal static class MonoBehaviourReadPatch
             return;
         }
         t_lenientRetryInProgress = true;
+        bool hadLayoutFailure;
         try
         {
-            Interlocked.Increment(ref s_lenientAttempts);
-            __result = TryLenientRead(__instance);
+            Interlocked.Increment(ref s_lenientAttempts);            // 只看这一次重读的失败点：上一次（若有）的残留会让复读张冠李戴。
+            t_failedStructures = null;
+            t_lenientReadMode = true;
+            try
+            {
+                __result = TryLenientRead(__instance);
+            }
+            finally
+            {
+                t_lenientReadMode = false;
+            }
+            hadLayoutFailure = t_failedStructures is { Count: > 0 };
+
             if (__result is not null)
             {
-                Interlocked.Increment(ref s_lenientSucceeded);
-            }
-            else
-            {
-                Interlocked.Increment(ref s_lenientFailed);
+                _ = Interlocked.Increment(ref s_lenientSucceeded);
             }
         }
         finally
         {
             t_lenientRetryInProgress = false;
         }
-        // 容错也失败：此时才写诊断文件（避免诊断文件刷屏）
-        if (__result is null)
+
+        // 布局不匹配、但读到一半的：留给 Finalizer 收尾。真正的失败只在这里判定。
+        if (__result is null && !hadLayoutFailure)
         {
+            Interlocked.Increment(ref s_lenientFailed);
+            // 容错也没读出任何字段：此时才写诊断文件（避免诊断文件刷屏）
             DiagnoseMonoBehaviourLoadFailure(__instance, ref __result);
         }
     }
@@ -151,22 +196,14 @@ internal static class MonoBehaviourReadPatch
             }
 
             EndianSpanReader reader = new EndianSpanReader(instance.StructureData, mb.Collection.EndianType);
-            t_lenientReadMode = true;
-            try
+            // 与上游 UnloadedStructure.LoadStructure 相同：IAssemblyManager
+            // 实现 ITypeResolver，用它解析脚本类型。
+            if (structure.TryRead(ref reader, mb, instance.AssemblyManager))
             {
-                // 与上游 UnloadedStructure.LoadStructure 相同：IAssemblyManager
-                // 实现 ITypeResolver，用它解析脚本类型。
-                if (structure.TryRead(ref reader, mb, instance.AssemblyManager))
-                {
-                    mb.Structure = structure;
-                    return structure;
-                }
-                return null;
+                mb.Structure = structure;
+                return structure;
             }
-            finally
-            {
-                t_lenientReadMode = false;
-            }
+            return null;
         }
         catch (Exception ex)
         {
@@ -178,6 +215,262 @@ internal static class MonoBehaviourReadPatch
     }
 
     /// <summary>
+    /// 容错重读之后的收尾：把读歪的结构修成「字段可以遍历」。
+    ///
+    /// <para><b>为什么必须在读取阶段修。</b>结构一旦带着「读不完的嵌套字段」交给导出，
+    /// YAML 遍历会在那里抛 <c>NotImplementedException</c>，整包导出失败。而「哪里读歪了」
+    /// 只有本补丁的容错流程知道，别处无从判断。</para>
+    ///
+    /// <para><b>怎么修。</b>从最内层向外逐层把剩余字段读掉：能读的保留，读不动的跳过并
+    /// 前移一字节。内层读完后，外层接着读的就是紧随其后的字节；走到最后剩下的是对不上
+    /// 的旧数据时，这层字段其实已经读完了，直接丢掉那截尾巴。最外层的字段一个都没读出来
+    /// 就交回上游——修不好就老实失败，而不是假装成功。</para>
+    /// </summary>
+    [PatchMethod(typeof(UnloadedStructure), nameof(UnloadedStructure.LoadStructure), PatchType = PatchType.Finalizer,
+        OverrideIndex = 0, Priority = HarmonyLib.Priority.HigherThanNormal)]
+    public static Exception? CompletePartiallyReadStructure(Exception? __exception, UnloadedStructure __instance,
+        ref SerializableStructure? __result)
+    {
+        List<SerializableStructure>? failed = t_failedStructures;
+        if (__exception is not null || __result is not null || failed is not { Count: > 0 })
+        {
+            return __exception;
+        }
+
+        try
+        {
+            IMonoBehaviour mb = __instance.MonoBehaviour;
+            // 与上游 LoadStructure 同一套参数：版本 / 平台标志 / 类型解析器（IAssemblyManager 即 ITypeResolver）。
+            EndianSpanReader reader = new EndianSpanReader(__instance.StructureData, mb.Collection.EndianType);
+            int limit = reader.Length;
+            SerializableStructure root = failed[^1];
+
+            int read = 0;
+            int skipped = 0;
+            bool outermostDone = false;
+            for (int i = 0; i < failed.Count; i++)
+            {
+                int before = reader.Position;
+                (int fieldRead, int fieldSkipped) = TypeTreeReadPatch.ReadFieldsLeniently(
+                    failed[i], ref reader, mb.Collection.Version, mb.Collection.Flags,
+                    __instance.AssemblyManager, limit);
+                read += fieldRead;
+                skipped += fieldSkipped;
+
+                if (i == failed.Count - 1)
+                {
+                    if (fieldRead == 0)
+                    {
+                        return __exception; // 最外层一无所获：维持原来的失败
+                    }
+                    reader.Position = limit;
+                    outermostDone = true;
+                }
+                else if (reader.Position == before)
+                {
+                    break; // 这一层没前进：后面的层次序对不上，放弃收尾
+                }
+            }
+
+            if (!outermostDone)
+            {
+                return __exception;
+            }
+
+            mb.Structure = root;
+            __result = root;
+            _ = Interlocked.Increment(ref s_lenientSucceeded);
+            Logger.Info(LogCategory.Import,
+                $"Recovered partially readable structure for `{mb.ScriptP?.GetFullName() ?? "?"}` " +
+                $"({read} field(s) readable, {skipped} skipped)");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(
+                $"[MonoBehaviourRead] lenient completion threw for " +
+                $"'{__instance.MonoBehaviour.ScriptP?.GetFullName() ?? "?"}': {ex.GetType().Name}: {ex.Message}");
+        }
+        finally
+        {
+            t_failedStructures = null;
+        }
+        return __exception;
+    }
+
+    // ------------------------------------------------------------------
+    // 导出侧
+    // ------------------------------------------------------------------
+
+    /// <summary>正在逐字段遍历的结构（非 null 表示这次遍历由本补丁接管）。</summary>
+    [ThreadStatic]
+    private static SerializableStructure? t_walking;
+
+    /// <summary>
+    /// 导出时（YAML 遍历）的结构遍历：某个字段走不下去就跳过它。
+    ///
+    /// <para><b>为什么替换而不是修补。</b>上游 <see cref="SerializableStructure.WalkEditor"/>
+    /// 是「一个字段抛异常就整条失败」，而 YAML 遍历对进入/分隔/退出三件事的配对极其敏感，
+    /// 没法在中间插入「跳过」。这里按上游同样的顺序重新走一遍，只是每个字段单独兜住异常：
+    /// 字段之间照常 <c>DivideAsset</c>，进入过的字段一定退出，保证写出来的文档结构不坏。</para>
+    ///
+    /// <para>嵌套调用（理论上不会发生）直接交给原方法。</para>
+    /// </summary>
+    [PatchMethod(typeof(SerializableStructure), nameof(SerializableStructure.WalkEditor), OverrideIndex = 1,
+        PatchType = PatchType.Prefix, Priority = HarmonyLib.Priority.HigherThanNormal)]
+    public static bool WalkEditor_Resilient(SerializableStructure __instance, AssetWalker walker)
+    {
+        if (t_walking is not null || !walker.EnterAsset(__instance))
+        {
+            if (t_walking is not null)
+            {
+                return true;
+            }
+            return false;
+        }
+
+        bool emittedField = false;
+        for (int i = 0; i < __instance.Fields.Length; i++)
+        {
+            SerializableType.Field etalon = __instance.Type.Fields[i];
+            if (!IsFieldAvailable(__instance, etalon))
+            {
+                continue;
+            }
+
+            if (!walker.EnterField(__instance, etalon.Name))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (emittedField)
+                {
+                    walker.DivideAsset(__instance);
+                }
+                emittedField = true;
+
+                t_walking = __instance;
+                try
+                {
+                    __instance.Fields[i].WalkEditor(walker, etalon);
+                }
+                finally
+                {
+                    t_walking = null;
+                }
+            }
+            catch (Exception ex)
+            {
+                // 只跳过这个字段：其余字段照常写进 YAML。
+                Interlocked.Increment(ref s_skippedFields);
+                LogOnce($"walk:{__instance.Type.FullName}:{etalon.Name}",
+                    $"[MonoBehaviourRead] skipped field '{etalon.Name}' of '{__instance.Type.FullName}' " +
+                    $"while exporting ({ex.GetType().Name}: {ex.Message})");
+            }
+            finally
+            {
+                t_walking = null;
+                walker.ExitField(__instance, etalon.Name);
+            }
+        }
+
+        walker.ExitAsset(__instance);
+        return false;
+    }
+
+    /// <summary>
+    /// 导出时逐字段调用；这是上游唯一会「抛 NotImplementedException」的分支，兜住它。
+    ///
+    /// <para><b>目标重载。</b><see cref="SerializableValue.WalkEditor"/> 有两个重载：
+    /// 无参的（<see cref="SerializablePair"/> 用）与带 <c>in SerializableType.Field</c> 的
+    /// （结构字段用）。后者按确定性排序是 <c>[0]</c>：第一个参数 <c>AssetWalker</c>
+    /// 排在 <c>SerializableType.Field</c> 之前。</para>
+    ///
+    /// <para><b>能救就救，救不了就当空节点。</b>ArrayDepth=2 的字段值是 <c>IUnityAssetBase[][]</c>，
+    /// 如果它是结构（不是链表），逐个元素走一遍就与上游本该有的行为一致；
+    /// 否则写一个空节点占位（等价于空数组），让这个字段存在、后面的字段不错位。</para>
+    /// </summary>
+    [PatchMethod(typeof(SerializableValue), nameof(SerializableValue.WalkEditor), OverrideIndex = 0,
+        PatchType = PatchType.Prefix, Priority = HarmonyLib.Priority.HigherThanNormal)]
+    public static bool WalkEditor_ArrayDepth2(SerializableValue __instance, AssetWalker walker,
+        in SerializableType.Field etalon)
+    {
+        if (etalon.ArrayDepth != 2)
+        {
+            return true; // 其余深度上游都支持，不干扰
+        }
+
+        try
+        {
+            IUnityAssetBase[][] rows = __instance.AsAssetArrayArray;
+            if (walker.EnterList(rows))
+            {
+                for (int i = 0; i < rows.Length; i++)
+                {
+                    if (i > 0)
+                    {
+                        walker.DivideList(rows);
+                    }
+                    IUnityAssetBase[] row = rows[i];
+                    if (walker.EnterList(row))
+                    {
+                        for (int j = 0; j < row.Length; j++)
+                        {
+                            if (j > 0)
+                            {
+                                walker.DivideList(row);
+                            }
+                            row[j].WalkEditor(walker);
+                        }
+                        walker.ExitList(row);
+                    }
+                }
+                walker.ExitList(rows);
+            }
+        }
+        catch (Exception ex)
+        {
+            Interlocked.Increment(ref s_skippedFields);
+            LogOnce($"depth2:{etalon.Name}", 
+                $"[MonoBehaviourRead] skipped array-depth-2 field '{etalon.Name}' while exporting " +
+                $"({ex.GetType().Name}: {ex.Message})");
+        }
+        return false;
+    }
+
+    // ------------------------------------------------------------------
+    // 日志限流
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// 与上游 <c>SerializableStructure.IsAvailable</c> 同一判据：超过序列化深度上限时，
+    /// 只有「不是数组」且「引擎结构体」的字段还参与遍历。
+    ///
+    /// <para>上游这套判断依赖私有字段 <c>Version</c>，这里用等价的版本推导：
+    /// 深度上限只分 7 层（2020.2.0a21 之前）与 10 层两档。为了避免「猜错版本」把字段
+    /// 漏写进 YAML，这里只在深度已经超过 10 层（两档上限都过了）时才裁字段——
+    /// 比上游宽松一点，只会多写字段，不会少写。</para>
+    /// </summary>
+    private static bool IsFieldAvailable(SerializableStructure structure, in SerializableType.Field field)
+    {
+        const int MaxDepthAnyVersion = 10;
+        if (structure.Depth <= MaxDepthAnyVersion)
+        {
+            return true;
+        }
+        if (field.ArrayDepth > 0)
+        {
+            return false;
+        }
+        if (field.Type.Type == PrimitiveType.Complex)
+        {
+            return MonoUtils.IsEngineStruct(field.Type.Namespace, field.Type.Name);
+        }
+        return true;
+    }
+
+    /// <summary>
     /// 限流：相同 key 只打印一次日志。
     /// </summary>
     private static bool ShouldLog(string key)
@@ -185,6 +478,14 @@ internal static class MonoBehaviourReadPatch
         lock (LoggedFailuresLock)
         {
             return LoggedFailures.Add(key);
+        }
+    }
+
+    private static void LogOnce(string key, string message)
+    {
+        if (ShouldLog(key))
+        {
+            Console.WriteLine(message);
         }
     }
 

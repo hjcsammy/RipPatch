@@ -5,6 +5,7 @@ using AssetRipper.Import.Logging;
 using AssetRipper.Import.Structure.Assembly.Serializable;
 using AssetRipper.IO.Endian;
 using AssetRipper.IO.Files.SerializedFiles;
+using AssetRipper.Primitives;
 using AssetRipper.SerializationLogic;
 using RipPatch.Patching;
 
@@ -143,6 +144,15 @@ internal static class TypeTreeReadPatch
     /// </summary>
     private static (int Read, int Skipped) ReadLeniently(SerializableStructure structure,
         ref EndianSpanReader reader, TypeTreeObject owner, ITypeResolver? resolver, int limit)
+        => ReadFieldsLeniently(structure, ref reader, owner.Collection.Version, owner.Collection.Flags, resolver, limit);
+
+    /// <summary>
+    /// <see cref="ReadLeniently"/> 的实际实现，只依赖值类型参数，供 MonoBehaviour 的容错读取复用。
+    /// </summary>
+    /// <param name="limit">读取上限（通常是 <c>reader.Length</c>）；用完即停。</param>
+    internal static (int Read, int Skipped) ReadFieldsLeniently(SerializableStructure structure,
+        ref EndianSpanReader reader, UnityVersion version, TransferInstructionFlags flags,
+        ITypeResolver? resolver, int limit)
     {
         SerializableValue[] fields = structure.Fields;
         int read = 0;
@@ -153,8 +163,7 @@ internal static class TypeTreeReadPatch
             int before = reader.Position;
             try
             {
-                fields[i].Read(ref reader, owner.Collection.Version, owner.Collection.Flags,
-                    structure.Depth, etalon, resolver!);
+                fields[i].Read(ref reader, version, flags, structure.Depth, etalon, resolver!);
                 if (reader.Position > before)
                 {
                     read++;
