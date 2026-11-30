@@ -1,4 +1,4 @@
-﻿using AssetRipper.Assets;
+using AssetRipper.Assets;
 using AssetRipper.Export.Modules.Audio;
 using AssetRipper.Import.Logging;
 using AssetRipper.SourceGenerated.Classes.ClassID_83;
@@ -22,6 +22,13 @@ public sealed class AudioClipExportCollection : AudioExportCollection
 		}
 		else
 		{
+			// 最后一道保障：凡是写成 .wav 的，写盘前都校一遍 RIFF 长度字段。
+			// 长度字段为 0 的 wav 会被 Unity 判成「0 帧采样」而导入失败，
+			// 不管它来自 OggToWav 还是别的分支，都不该把这种文件交出去。
+			if (fileExtension is "wav")
+			{
+				data = AudioConverter.WithCorrectRiffSizes(data);
+			}
 			fileSystem.File.WriteAllBytes(filePath, data);
 			return true;
 		}

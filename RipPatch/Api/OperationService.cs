@@ -90,15 +90,22 @@ internal sealed partial class OperationService : ILogger
 			return false;
 		}
 
+		string trimmedOutput = Path.TrimEndingDirectorySeparator(Path.GetFullPath(outputPath));
 		string target = createSubfolder
-			? Path.Combine(outputPath, $"AssetRipper_export_{DateTime.Now:yyyyMMdd_HHmmss}")
-			: outputPath;
+			? Path.Combine(trimmedOutput, $"{BuildSubfolderPrefix(trimmedOutput)}_{DateTime.Now:yyyyMMdd_HHmmss}")
+			: trimmedOutput;
 
 		// 整包导出会先清空目标目录，且删除不可恢复（不进回收站）。
 		// 必须挡住「桌面 / 用户目录 / 盘符根」这类明显不该被清空的位置。
+		// 勾了「时间戳子文件夹」时，真正被清空的是那个子目录，所以检查它也检查实际目标。
 		if (ExportPathGuard.Check(target) is { } refusal)
 		{
 			error = refusal;
+			return false;
+		}
+		if (createSubfolder && (ExportPathGuard.Check(trimmedOutput) is { } parentRefusal))
+		{
+			error = parentRefusal;
 			return false;
 		}
 
@@ -134,6 +141,44 @@ internal sealed partial class OperationService : ILogger
 			}
 			return target;
 		});
+	}
+
+	/// <summary>
+	/// 时间戳子文件夹的名字前缀。
+	///
+	/// <para><b>为什么要看父目录名。</b>以前固定叫 <c>AssetRipper_export_</c>，
+	/// 用户填了一个已经叫 <c>ExportedProject</c> 的目录再勾上这一项，
+	/// 就会变成 <c>ExportedProject\AssetRipper_export_20261130_194000\</c>；
+	/// 更常见的是用户把工程目录本身填进来，结果导出套在自己里面
+	/// （<c>ExportedProject\ExportedProject\</c>），Unity 打开时多一层，很难找。
+	/// 这里让子目录沿用父目录的名字：<c>ExportedProject\ExportedProject_20261130_194000\</c>，
+	/// 至少名字能对上。</para>
+	/// </summary>
+	private static string BuildSubfolderPrefix(string parentDirectory)
+	{
+		const string DefaultPrefix = "AssetRipper_export";
+
+		string? parentName = Path.GetFileName(parentDirectory);
+		if (string.IsNullOrWhiteSpace(parentName))
+		{
+			return DefaultPrefix; // 父目录是盘符根之类，没有名字可用
+		}
+
+		foreach (char invalid in Path.GetInvalidFileNameChars())
+		{
+			parentName = parentName.Replace(invalid, '_');
+		}
+
+		parentName = parentName.Trim().TrimEnd('.');
+		if (parentName.Length == 0)
+		{
+			return DefaultPrefix;
+		}
+		if (parentName.Length > 80)
+		{
+			parentName = parentName[..80];
+		}
+		return parentName;
 	}
 
 	private bool Start(string kind, string title, Func<string?> body)
