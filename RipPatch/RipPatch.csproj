@@ -8,15 +8,14 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
 
-        <!-- 版本号：1.0.1 是 1.0.0 的修复版（MonoBehaviour 结构不匹配导致导出整体失败）。
-             Version 决定 NuGet/文件版本与发布产物名（RipPatch-1.0.1-win-x64.zip）。
-             AssemblyVersion 一旦发布就不要随意改：改了会让依赖本程序集的插件失效。 -->
-        <Version>1.0.1</Version>
+        <!-- 版本号：1.0.2 修复了两个导出缺陷：
+             导出的 wav 头长度字段为 0（Unity 导入失败）、时间戳子目录套层。 -->
+        <Version>1.0.2</Version>
         <AssemblyVersion>1.0.0.0</AssemblyVersion>
-        <FileVersion>1.0.1.0</FileVersion>
+        <FileVersion>1.0.2.0</FileVersion>
         <!-- 不要往版本号后面追加 "+<commit hash>"。
              .NET SDK 在 git 仓库里默认会加，产物名会变成
-             RipPatch-1.0.1+7591558f....-win-x64.zip，既难读又会让
+             RipPatch-1.0.2+7591558f....-win-x64.zip，既难读又会让
              release 脚本按固定文件名找不到包。 -->
         <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
         <!-- 资源管理器里「详细信息」标签看到的名称。不设的话会回落到项目名（RipPatch）。 -->
