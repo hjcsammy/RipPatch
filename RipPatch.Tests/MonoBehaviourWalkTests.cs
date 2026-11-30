@@ -12,9 +12,9 @@ namespace RipPatch.Tests;
 /// <summary>
 /// <c>MonoBehaviourReadPatch</c> 导出侧遍历保护（<see cref="MonoBehaviourReadPatch.WalkEditor_Resilient"/>）的回归测试。
 ///
-/// <para>起因是一个真实游戏的导出事故：容错重读把 <c>SpookyMatch.Board</c> 读歪了一点，
-/// 上游遍历在某个字段内部抛了 <c>NotImplementedException</c>，于是 2.5 万条资源导到
-/// 6536 条时整包失败。修复后要求：坏字段跳过、其余字段照常导出。</para>
+/// <para>起因是真实导出中遇到的事故：容错重读把某个 MonoBehaviour 读歪了一点，
+/// 上游遍历在某个字段内部抛了 <c>NotImplementedException</c>，于是几万条资源的工程
+/// 导到中途整包失败。修复后要求：坏字段跳过、其余字段照常导出。</para>
 ///
 /// <para>这里用最小结构验证不变量：一个字段抛异常不能连累其它字段，而且遍历事件必须
 /// 配对——YAML 写入器对「进入 / 分隔 / 退出」极其敏感，配错就是坏文档。</para>

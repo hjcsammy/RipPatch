@@ -23,8 +23,8 @@ namespace RipPatch.Patches;
 /// <para><b>容错之后还要修一次。</b>容错重读的结果通常是「读歪的」：嵌套结构读到一半
 /// 才越界，这一层已经按错误的布局读过一遍，二进制里还剩下对不上的字节。上游导出时
 /// 遇到这种结构直接抛 <c>NotImplementedException</c>（<c>SerializableValue.WalkEditor</c>
-/// 的 ArrayDepth=2 分支只是空壳），<b>整个工程就此作废</b>——实测
-/// <c>SpookyMatch.Board</c> 让一个 2.5 万条资源的工程在 6536/25057 处整体失败。</para>
+/// 的 ArrayDepth=2 分支只是空壳），<b>整个工程就此作废</b>——实测某个资源
+/// 就能让一个数万条资源的工程在中途整体失败。</para>
 ///
 /// <para>所以这里在两侧各补一道：读取侧（<see cref="CompletePartiallyReadStructure"/>）
 /// 把容错读歪的结构修成「字段可遍历」；导出侧（<see cref="WalkEditor_Resilient"/> +
