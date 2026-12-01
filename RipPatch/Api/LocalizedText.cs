@@ -1,4 +1,4 @@
-﻿namespace RipPatch.Api;
+namespace RipPatch.Api;
 
 /// <summary>
 /// 界面文案的集中定义。
@@ -292,7 +292,7 @@ internal static class LocalizedText
 		["desc.ShaderExportMode.Dummy"] = "导出色着色器为虚拟着色器。虽然保留了 Properties 和 FallBack 等数据，但使用通用且不透明的着色器代码。",
 		["desc.ShaderExportMode.Yaml"] = "导出为 Yaml 资源。实验性，仅可用于在 Unity Editor 中查看，Editor 可能随机损坏这些文件。",
 		["desc.ShaderExportMode.Decompile"] = "导出为 ShaderLab 反编译结果。本构建通过 ShaderRipper 完整反编译（上游已移除该功能）。",
-		["desc.SpriteExportMode.Yaml"] = "导出成可在文本编辑器中查看的 Yaml 资源。这是确保精准恢复所有 Sprite 元数据的唯一模式。",
+		["desc.SpriteExportMode.Yaml"] = "导出成可在文本编辑器中查看的 Yaml 资源。这是确保精准恢复所有 Sprite 元数据的唯一模式。打进图集的 Sprite 会被 RipPatch 拆成独立纹理，不会变成看不见的 .asset。",
 		["desc.SpriteExportMode.Native"] = "导出为 Unity 原生 Sprite 格式（网格与轮廓写入 .meta）。不能在 Unity 外查看。",
 		["desc.SpriteExportMode.Texture2D"] = "导出为 Sprite Sheet 图片。可在 Unity 外查看，但导出速度更慢。",
 		["desc.AudioExportFormat.Default"] = "按 FSB 里内嵌的内容类型导出。大多数是 WAV，部分是 OGG。",
@@ -570,7 +570,7 @@ internal static class LocalizedText
 		["desc.ShaderExportMode.Dummy"] = "Export the shader as a dummy shader. It preserves data like properties and fallback, but uses general, opaque shader code.",
 		["desc.ShaderExportMode.Yaml"] = "Export the shader as a yaml asset. Experimental and only usable for viewing in the editor. The editor can randomly corrupt these files.",
 		["desc.ShaderExportMode.Decompile"] = "Export as decompiled ShaderLab. This build fully decompiles via ShaderRipper (upstream removed the feature).",
-		["desc.SpriteExportMode.Yaml"] = "Export as yaml assets viewable in the editor. The only mode that precisely recovers all sprite metadata.",
+		["desc.SpriteExportMode.Yaml"] = "Export as yaml assets viewable in the editor. The only mode that precisely recovers all sprite metadata. Sprite-atlas sprites are split into standalone textures by RipPatch, so they never end up as invisible .asset files.",
 		["desc.SpriteExportMode.Native"] = "Export in Unity's native sprite format (mesh and outline written into the .meta). Not viewable outside Unity.",
 		["desc.SpriteExportMode.Texture2D"] = "Export as an image of the sprite sheet. Viewable outside Unity, but slower to export.",
 		["desc.AudioExportFormat.Default"] = "Export as the content type embedded inside the FSB. Most audio is WAV, some OGG.",

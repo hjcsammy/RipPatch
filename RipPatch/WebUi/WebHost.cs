@@ -289,9 +289,21 @@ internal static class WebHost
 				break;
 
 			case "shell.openFolder":
-				if (request.Args is { Length: > 0 } && Directory.Exists(request.Args[0]))
+				// 目标目录不存在时逐级上溯到最近一个存在的目录再打开。
+				// 之前这里只在 Directory.Exists 成立时才动作，用户点「打开导出目录」
+				// 若路径还没创建（或 operation 回报的路径与实际输出目录不一致）就完全没有反应，
+				// 看起来像按钮失灵。
+				if (request.Args is { Length: > 0 } && !string.IsNullOrWhiteSpace(request.Args[0]))
 				{
-					Process.Start(new ProcessStartInfo(request.Args[0]) { UseShellExecute = true });
+					string? existing = FindExistingDirectory(request.Args[0]);
+					if (existing is not null)
+					{
+						Process.Start(new ProcessStartInfo(existing) { UseShellExecute = true });
+					}
+					else
+					{
+						Logger.Warning($"Cannot open folder '{request.Args[0]}': no existing directory in its path");
+					}
 				}
 				break;
 
@@ -304,17 +316,50 @@ internal static class WebHost
 		}
 	}
 
-	/// <summary>原生对话框现在由 <see cref="DialogService"/> 统一提供，这里只负责把结果回传。</summary>
-		private static void Respond(PhotinoWindow window, string? id, DialogResultDto result)
+	/// <summary>
+	/// 从给定路径逐级上溯，返回第一个真实存在的目录。
+	///
+	/// <para>「打开导出目录」的目标可能还没被创建（或者 operation 回报的路径与实际输出目录
+	/// 差了一层子目录）。这种情况下打开最近一个存在的父目录，比什么都不做更符合预期。</para>
+	/// </summary>
+	private static string? FindExistingDirectory(string path)
+	{
+		try
 		{
-			if (string.IsNullOrEmpty(id))
+			string? current = Path.GetFullPath(path);
+			while (!string.IsNullOrEmpty(current))
 			{
-				return;
+				if (Directory.Exists(current))
+				{
+					return current;
+				}
+
+				string? parent = Path.GetDirectoryName(current);
+				if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+				{
+					return null;
+				}
+				current = parent;
 			}
-			window.SendWebMessage(JsonSerializer.Serialize(
-				new IpcResponse(id, result.Unsupported, result.Canceled, result.Paths),
-				ApiJsonContext.Default.IpcResponse));
 		}
+		catch (Exception ex)
+		{
+			Logger.Warning(LogCategory.General, $"Cannot resolve directory '{path}': {ex.Message}");
+		}
+		return null;
+	}
+
+	/// <summary>原生对话框现在由 <see cref="DialogService"/> 统一提供，这里只负责把结果回传。</summary>
+	private static void Respond(PhotinoWindow window, string? id, DialogResultDto result)
+	{
+		if (string.IsNullOrEmpty(id))
+		{
+			return;
+		}
+		window.SendWebMessage(JsonSerializer.Serialize(
+			new IpcResponse(id, result.Unsupported, result.Canceled, result.Paths),
+			ApiJsonContext.Default.IpcResponse));
+	}
 
 	private static void OpenInBrowser(string url)
 	{

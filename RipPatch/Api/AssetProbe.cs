@@ -29,6 +29,7 @@ using AssetRipper.SourceGenerated.Extensions;
 using AssetRipper.Yaml;
 using AssetRipper.Export.PrimaryContent;
 using RipPatch.Shader.AssetRipper.Export.Modules.Shaders.Exporters;
+using RipPatch.Sprites;
 using System.Globalization;
 using SharpGLTF.Scenes;
 
@@ -106,6 +107,10 @@ internal static class AssetProbe
 			return asset switch
 			{
 				IImageTexture texture => (texture.Width_C189, texture.Height_C189),
+				// Sprite 的「尺寸」是它自己那块，不是底层图集页
+				ISprite { RD.TextureRect.Width: > 0.0F } sprite => (
+					(int)MathF.Round(sprite.RD.TextureRect.Width),
+					(int)MathF.Round(sprite.RD.TextureRect.Height)),
 				_ => (null, null),
 			};
 		}
@@ -154,9 +159,32 @@ internal static class AssetProbe
 	{
 		IImageTexture texture => texture.CheckAssetIntegrity(),
 		SpriteInformationObject spriteInformationObject => spriteInformationObject.Texture.CheckAssetIntegrity(),
-		ISprite sprite => SpriteConverter.Supported(sprite),
+		// Sprite 不能只看上游的 SpriteConverter.Supported：那只检查 m_RD.texture 能否解码。
+		// 打进图集的 Sprite 预览时应该显示「它自己那一块」，能不能做到要按最终裁剪结果判断。
+		ISprite sprite => CanDecodeSprite(sprite),
 		_ => false,
 	};
+
+	/// <summary>
+	/// Sprite 能否解码出它自己那一张图。列表页对每个 Sprite 都要问一次，
+	/// 这里只做<b>不解码</b>的前置检查，真正的解码在 <see cref="GetImageBytes"/> 里。
+	/// </summary>
+	private static bool CanDecodeSprite(ISprite sprite)
+	{
+		try
+		{
+			ITexture2D? texture = sprite.RD.Texture.TryGetAsset(sprite.Collection);
+			if (texture is null || !texture.CheckAssetIntegrity())
+			{
+				return false;
+			}
+			return sprite.RD.TextureRect.Width > 0.0F && sprite.RD.TextureRect.Height > 0.0F;
+		}
+		catch (Exception)
+		{
+			return false;
+		}
+	}
 
 	public static bool HasAudio(IUnityObjectBase asset)
 	{
@@ -214,7 +242,11 @@ internal static class AssetProbe
 			{
 				IImageTexture texture => TextureConverter.TryConvertToBitmap(texture, out DirectBitmap b) ? b : DirectBitmap.Empty,
 				SpriteInformationObject group => TextureConverter.TryConvertToBitmap(group.Texture, out DirectBitmap b) ? b : DirectBitmap.Empty,
-				ISprite sprite => SpriteConverter.TryConvertToBitmap(sprite, out DirectBitmap b) ? b : DirectBitmap.Empty,
+				// Sprite 走自己的解码：裁到它那一块、按打包旋转回正、Tight 模式按网格抠图。
+				// 上游的 SpriteConverter 只会把整张图集页给出来，打进图集的 Sprite 因此完全没法预览。
+				ISprite sprite => SpriteImageDecoder.TryDecode(sprite, out byte[] pixels, out int width, out int height)
+					? SpriteImageDecoder.ToBitmap(pixels, width, height)
+					: DirectBitmap.Empty,
 				_ => DirectBitmap.Empty,
 			};
 		}

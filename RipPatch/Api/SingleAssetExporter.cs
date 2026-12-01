@@ -4,6 +4,9 @@ using AssetRipper.GUI.Web;
 using AssetRipper.Import.Logging;
 using AssetRipper.IO.Files;
 using AssetRipper.Processing;
+using AssetRipper.SourceGenerated.Classes.ClassID_213;
+using AssetRipper.SourceGenerated.Extensions;
+using RipPatch.Sprites;
 
 namespace RipPatch.Api;
 
@@ -75,6 +78,13 @@ internal static class SingleAssetExporter
     /// <summary>按资源类型挑转换器。只处理能直接落成常见文件的类型。</summary>
     private static (string Extension, Func<byte[]> Producer) ChooseProducer(IUnityObjectBase asset)
     {
+        // 先单独处理 Sprite：右键「导出这一个」期望的是一张小图，
+        // 而不是整页图集。素材被打进 SpriteAtlas 时这一条尤其重要。
+        if (asset is ISprite sprite && CanExportSprite(sprite))
+        {
+            return ("png", () => ExportSpriteOnly(sprite));
+        }
+
         if (AssetProbe.HasImage(asset))
         {
             return ("png", () => AssetProbe.GetImageBytes(asset, AssetRipper.Export.Configuration.ImageExportFormat.Png)
@@ -150,6 +160,35 @@ internal static class SingleAssetExporter
             }
             return raw.Value.Data;
         });
+    }
+
+    /// <summary>Sprite 能否单独导出成图片（只做不解码的前置检查）。</summary>
+    private static bool CanExportSprite(ISprite sprite)
+    {
+        try
+        {
+            return sprite.RD.Texture.TryGetAsset(sprite.Collection) is not null
+                && sprite.RD.TextureRect.Width > 0.0F
+                && sprite.RD.TextureRect.Height > 0.0F;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>只导出 Sprite 自己那一块像素（裁切 + 回正 + Tight 抠图）。</summary>
+    private static byte[] ExportSpriteOnly(ISprite sprite)
+    {
+        if (!SpriteImageDecoder.TryDecode(sprite, out byte[] pixels, out int width, out int height))
+        {
+            throw new InvalidOperationException("这个 Sprite 无法解码成图片。");
+        }
+
+        using MemoryStream stream = new();
+        SpriteImageDecoder.ToBitmap(pixels, width, height)
+            .Save(stream, AssetRipper.Export.Configuration.ImageExportFormat.Png);
+        return stream.ToArray();
     }
 
     /// <summary>用资源名做文件名，剔掉 Windows 不允许的字符。</summary>

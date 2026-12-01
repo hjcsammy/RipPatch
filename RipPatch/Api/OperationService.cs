@@ -139,7 +139,12 @@ internal sealed partial class OperationService : ILogger
 				AppState.CommandLineFilter = previousFilter;
 				AppState.StrictOnly = previousStrict;
 			}
-			return target;
+
+			// 上游真正的工程根是 <target>\ExportedProject（CoreConfiguration.ProjectRootPath）。
+			// 「打开输出目录」要打开的是用户能直接看到 Assets 的那一层，所以优先返回它；
+			// 若该层尚未创建（导出提前返回等），退回 target 本身。
+			string projectRoot = Path.Join(target, "ExportedProject");
+			return Directory.Exists(projectRoot) ? projectRoot : target;
 		});
 	}
 

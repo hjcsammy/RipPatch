@@ -1916,7 +1916,11 @@ async function pollOperation() {
                 toast(operation.kind === 'export' ? t('export.done') : t('import.done'), 'success');
                 if (operation.outputPath) {
                     state.outputPath = operation.outputPath;
-                    $('btn-open-output').disabled = false;
+                    // fluent-button 的禁用态来自 HTML 上的 disabled 属性，
+                    // 只设 element.disabled 不会让组件样式/交互恢复，所以两个都要处理。
+                    const openButton = $('btn-open-output');
+                    openButton.removeAttribute('disabled');
+                    openButton.disabled = false;
                 }
                 await refreshStatus();
                 await loadClasses();
@@ -1964,6 +1968,16 @@ function renderExportResult(operation) {
     $('progress-bar').value = 100;
     $('progress-percent').textContent = '100%';
     $('progress-message').textContent = `${t('export.completed')}${operation.outputPath ?? ''}`;
+
+    // 导出成功就一定可以打开输出目录。这里再做一次兜底，
+    // 避免轮询分支没走到（或先后顺序变化）时按钮一直是灰的。
+    const target = operation.outputPath || state.outputPath;
+    if (target) {
+        state.outputPath = target;
+        const openButton = $('btn-open-output');
+        openButton.removeAttribute('disabled');
+        openButton.disabled = false;
+    }
 }
 
 function renderExportError(operation) {
@@ -2574,9 +2588,19 @@ function bind() {
         bindDetailGutter();
         $('btn-reset').addEventListener('click', doReset);
     $('btn-open-output').addEventListener('click', () => {
-        if (state.outputPath) {
-            shell.revealInExplorer(state.outputPath);
+        // 依次尝试：本次导出的实际输出目录 → 输入框里填的目录。
+        // 之前只看 state.outputPath，值没被设上时点了完全没反应。
+        const target = state.outputPath || $('export-path').value?.trim();
+        if (!target) {
+            toast(t('export.needPath'), 'error');
+            return;
         }
+        if (!isNativeShell()) {
+            // 浏览器模式没有「打开资源管理器」的能力，至少把路径给用户复制。
+            toast(target, 'info');
+            return;
+        }
+        shell.revealInExplorer(target);
     });
 
     $('log-filter').addEventListener('input', debounce(() => {
