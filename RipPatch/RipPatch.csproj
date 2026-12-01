@@ -10,9 +10,9 @@
 
         <!-- 版本号：1.0.2 修复了两个导出缺陷：
              导出的 wav 头长度字段为 0（Unity 导入失败）、时间戳子目录套层。 -->
-        <Version>1.0.2</Version>
+        <Version>1.0.3</Version>
         <AssemblyVersion>1.0.0.0</AssemblyVersion>
-        <FileVersion>1.0.2.0</FileVersion>
+        <FileVersion>1.0.3.0</FileVersion>
         <!-- 不要往版本号后面追加 "+<commit hash>"。
              .NET SDK 在 git 仓库里默认会加，产物名会变成
              RipPatch-1.0.2+7591558f....-win-x64.zip，既难读又会让
