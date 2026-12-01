@@ -1,4 +1,4 @@
-﻿using AssetRipper.Assets;
+using AssetRipper.Assets;
 using AssetRipper.Assets.Cloning;
 using AssetRipper.IO.Files;
 using AssetRipper.SourceGenerated.Classes.ClassID_213;
@@ -15,9 +15,30 @@ namespace AssetRipper.Processing.Textures;
 
 public sealed partial class SpriteProcessor : IAssetProcessor
 {
+	/// <summary>
+	/// SpriteAtlas.Tag -> atlas, rebuilt at the start of every <see cref="Process"/> run.
+	/// </summary>
+	private readonly Dictionary<string, ISpriteAtlas> atlasByTag = new(StringComparer.Ordinal);
+
 	public void Process(GameData gameData)
 	{
 		ObjectFactory factory = new ObjectFactory(gameData);
+
+		// Index every SpriteAtlas by its tag first. Some games do not serialize
+		// m_SpriteAtlas into the sprite at all, so this index is the only way to
+		// recover the packed texture of a sprite. See FindAtlasByTags.
+		atlasByTag.Clear();
+		foreach (IUnityObjectBase asset in gameData.GameBundle
+			.FetchAssetCollections()
+			.Where(c => !SpecialFileNames.IsDefaultResourceOrBuiltinExtra(c.Name))
+			.SelectMany(c => c))
+		{
+			if (asset is ISpriteAtlas candidate && !string.IsNullOrEmpty(candidate.Tag))
+			{
+				atlasByTag.TryAdd(candidate.Tag, candidate);
+			}
+		}
+
 		foreach (IUnityObjectBase asset in gameData.GameBundle
 			.FetchAssetCollections()
 			.Where(c => !SpecialFileNames.IsDefaultResourceOrBuiltinExtra(c.Name))
@@ -32,6 +53,10 @@ public sealed partial class SpriteProcessor : IAssetProcessor
 			}
 			else if (asset is ISprite sprite)
 			{
+				// ProcessSprite first: it restores m_RD (including the packed texture)
+				// from the atlas, so TryGetTexture below can actually find a texture.
+				ProcessSprite(sprite);
+
 				ITexture2D? spriteTexture = sprite.TryGetTexture();
 				if (spriteTexture is not null)
 				{
@@ -39,8 +64,6 @@ public sealed partial class SpriteProcessor : IAssetProcessor
 					ISpriteAtlas? atlas = sprite.SpriteAtlasP;
 					spriteInformationObject.AddToDictionary(sprite, atlas);
 				}
-
-				ProcessSprite(sprite);
 			}
 			else if (asset is ISpriteAtlas atlas && atlas.RenderDataMap.Count > 0)
 			{
@@ -60,6 +83,25 @@ public sealed partial class SpriteProcessor : IAssetProcessor
 		}
 	}
 
+	private ISpriteAtlas? FindAtlasByTags(ISprite sprite)
+	{
+		if (atlasByTag.Count == 0 || !sprite.Has_AtlasTags())
+		{
+			return null;
+		}
+
+		foreach (Utf8String tag in sprite.AtlasTags)
+		{
+			string text = tag.String;
+			if (!string.IsNullOrEmpty(text) && atlasByTag.TryGetValue(text, out ISpriteAtlas? atlas)
+				&& sprite.Has_RenderDataKey() && atlas.RenderDataMap.ContainsKey(sprite.RenderDataKey))
+			{
+				return atlas;
+			}
+		}
+		return null;
+	}
+
 	private static bool TryGetPackedSpriteTexture(ISpriteAtlas atlas, ISprite packedSprite, [NotNullWhen(true)] out ITexture2D? spriteTexture)
 	{
 		if (packedSprite.Has_RenderDataKey() && atlas.RenderDataMap.TryGetValue(packedSprite.RenderDataKey, out ISpriteAtlasData? atlasData))
@@ -73,7 +115,7 @@ public sealed partial class SpriteProcessor : IAssetProcessor
 		return spriteTexture is not null;
 	}
 
-	private static void ProcessSprite(ISprite sprite)
+	private void ProcessSprite(ISprite sprite)
 	{
 		// SpriteAtlas is a new feature since Unity 2017.
 		// For older versions of Unity, SpriteAtlas doesn't exist,
@@ -81,6 +123,18 @@ public sealed partial class SpriteProcessor : IAssetProcessor
 		// Otherwise, if a SpriteAtlas reference is serialized into this sprite,
 		// we must recover the m_RD field of the sprite from the SpriteAtlas.
 		ISpriteAtlas? atlas = sprite.SpriteAtlasP;
+
+		// Some games (notably Addressables-based Android games) do not serialize
+		// m_SpriteAtlas into the sprite at all, so SpriteAtlasP is null for every
+		// sprite while the atlas data is still present in the bundle. In that case
+		// m_RD.texture stays {fileID: 0} and the sprite exports as a blank .asset.
+		// The m_AtlasTags field still records which atlas the sprite belongs to, and
+		// that tag matches SpriteAtlas.Tag, so fall back to it.
+		if (atlas is null)
+		{
+			atlas = FindAtlasByTags(sprite);
+		}
+
 		if (atlas is not null)
 		{
 			if (sprite.Has_RenderDataKey() &&

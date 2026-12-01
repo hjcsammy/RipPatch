@@ -65,7 +65,7 @@ public sealed class SpriteInformationObject : AssetGroup, INamed
 		}
 	}
 
-	internal void AddToDictionary(ISprite sprite, ISpriteAtlas? atlas)
+	public void AddToDictionary(ISprite sprite, ISpriteAtlas? atlas)
 	{
 		if (dictionary.TryGetValue(sprite, out ISpriteAtlas? mappedAtlas))
 		{
@@ -83,6 +83,13 @@ public sealed class SpriteInformationObject : AssetGroup, INamed
 			dictionary.Add(sprite, atlas);
 		}
 	}
+
+	/// <summary>
+	/// Removes a sprite from this group. Used when a packed sprite is split out into
+	/// its own texture: a sprite may only be claimed by one group, otherwise
+	/// <c>ProjectAssetContainer</c> throws "already added" while exporting.
+	/// </summary>
+	public bool RemoveFromDictionary(ISprite sprite) => dictionary.Remove(sprite);
 
 	public override void SetMainAsset()
 	{
