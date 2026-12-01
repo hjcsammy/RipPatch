@@ -109,6 +109,7 @@ RipPatch-1.0.0-win-x64\
 | **Sprite 网格** | Tight 网格缺失时，按 Unity 的算法重新生成 vertices/indices |
 | **Sprite 轮廓** | 修复 `outline` / `physicsShape` 坐标系错位、`m_Pivot` 越界、Single/Multiple 模式误判 |
 | **Sprite 归属** | 同一个 Sprite 被两张图集纹理引用时导出会崩溃，改为只归第一张 |
+| **Sprite 图集拆解** | 打进 SpriteAtlas 的 Sprite 拆成独立纹理，导出的不再是一堆看不见的 `.asset` |
 | **纯 alpha 纹理** | `Alpha8` 导出成白底透明图，而不是全黑 |
 | **旧版动态字体** | 清掉悬空图集引用，让 Unity 重新渲染 |
 | **脚本引用** | 补齐 `Plugins/` 与 `Packages/manifest.json` 里缺失的条目 |
@@ -116,6 +117,17 @@ RipPatch-1.0.0-win-x64\
 | **MonoBehaviour 容错** | 结构不匹配时宽松读取并重试，日志限流 |
 | **TypeTree 容错** | 没有 C# 类接管的资源逐字段恢复，不再整条作废 |
 | **临时目录** | 清理上游导入残留的临时目录，避免占用几个 GB |
+
+### Sprite 预览与导出
+
+Sprite 的像素化沿用 AssetStudioMod 的那一套，而不是上游「把 `m_RD.texture` 整张端出来」的做法
+（面板里预览一片图集、导出的 `.asset` 在 Unity 里看不见，都是同一个根因）：
+
+| 场景 | 行为 |
+|---|---|
+| 面板 / 网格缩略图预览 | 显示 **Sprite 自己那一块**：按 `textureRect` 裁切、打包旋转回正、Tight 网格抠图 |
+| 右键「导出这一个」 | 写出一张小 png（= 预览里看到的那张） |
+| 整包导出 | 图集 Sprite 被拆成独立纹理：`Assets/Texture2D/<名字>.png` + 同名 importer，Prefab 里的引用直接可用 |
 
 ## 已知限制
 

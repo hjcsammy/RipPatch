@@ -112,6 +112,7 @@ Chinese and English; dark / light / **follow-system** themes; native desktop win
 | **Sprite mesh** | Regenerates vertices/indices with Unity's algorithm when the tight mesh is missing |
 | **Sprite outline** | Fixes `outline` / `physicsShape` coordinate mismatches, out-of-range `m_Pivot`, and wrong Single/Multiple mode detection |
 | **Sprite ownership** | Export crashed when one sprite was referenced by two atlas textures; now the first one wins |
+| **Sprite atlas flattening** | Sprites packed into a SpriteAtlas become standalone textures instead of `.asset` files that render blank in Unity |
 | **Alpha-only textures** | `Alpha8` exports as a transparent white image instead of solid black |
 | **Legacy dynamic fonts** | Clears dangling atlas references so Unity re-renders the font |
 | **Script references** | Fills in missing entries in `Plugins/` and `Packages/manifest.json` |
@@ -119,6 +120,19 @@ Chinese and English; dark / light / **follow-system** themes; native desktop win
 | **MonoBehaviour tolerance** | Falls back to lenient reading with rate-limited logging when the layout does not match |
 | **TypeTree tolerance** | Assets without a C# class are recovered field by field instead of being discarded |
 | **Temp directory** | Cleans up temp directories left behind by imports, which can take gigabytes |
+
+### Sprite preview and export
+
+Sprite pixels follow AssetStudioMod's approach instead of upstream's "hand over the whole
+`m_RD.texture`" behaviour (an atlas page in the preview panel and blank `.asset` files in Unity
+share the same root cause):
+
+| Case | Behaviour |
+|---|---|
+| Panel / grid thumbnail preview | Shows **the sprite's own region**: cropped to `textureRect`, packing rotation undone, tight mesh applied as a mask |
+| Right-click "export this one" | Writes one small png (the same image the preview shows) |
+| Full project export | Atlased sprites become standalone textures: `Assets/Texture2D/<name>.png` plus its importer, so prefab references work directly |
+
 
 ## Known limitations
 

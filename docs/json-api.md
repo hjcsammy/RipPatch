@@ -111,7 +111,7 @@ language switcher:
 | `GET` | `/api/assets/text` | Text content (shader, script, text asset) |
 | `GET` | `/api/assets/json` | Raw reflection walk as JSON |
 | `GET` | `/api/assets/yaml` | Unity YAML for the asset |
-| `GET` | `/api/assets/image` | Decoded texture as an image |
+| `GET` | `/api/assets/image` | Decoded texture as an image; for a Sprite this is the sprite's own cropped region, not the whole atlas page |
 | `GET` | `/api/assets/audio` | Audio payload |
 | `GET` | `/api/assets/model` | glTF model |
 | `GET` | `/api/assets/font` | Font file |
