@@ -461,12 +461,20 @@ internal static class ApiEndpoints
 	private static IResult SetLanguage(LanguageRequest body)
 	{
 		LocalizedText.SetLanguage(body.Language);
-		// 顺便同步给 AssetRipper 自己的本地化，让导出日志也用同一种语言。
-		AssetRipper.GUI.Localizations.Localization.LoadLanguage(body.Language);
+		SyncAssetRipperLanguage();
 		return Results.Json(new UiTextDto(
 			Language: LocalizedText.CurrentLanguage,
 			Languages: LocalizedText.Languages.Select(l => new LanguageOptionDto(l.Code, l.Name)).ToList(),
 			Strings: LocalizedText.Export()));
+	}
+
+	/// <summary>
+	/// 把界面语言同步给 AssetRipper 自己的本地化，让导出日志也用同一种语言。
+	/// 界面语言在启动时是按系统语言定的，所以初始值也要走这里，而不是等用户点切换。
+	/// </summary>
+	internal static void SyncAssetRipperLanguage()
+	{
+		AssetRipper.GUI.Localizations.Localization.LoadLanguage(LocalizedText.CurrentLanguage);
 	}
 
 	private static IResult UpdateSettings(SettingsUpdateRequest body)

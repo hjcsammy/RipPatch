@@ -186,6 +186,11 @@ internal static class WebHost
 
 	private static void RunWindow(WebApplication app, string startUrl)
 	{
+		// AssetRipper 的本地化是独立的一份；启动时就按系统语言同步一次，
+		// 否则导出日志会停在它自己的默认语言，直到用户手动切换界面语言。
+		// 放在 WebView2 检查之前：退回浏览器模式时同样需要。
+		ApiEndpoints.SyncAssetRipperLanguage();
+
 		if (!HostEnvironment.WebView2Available)
 		{
 			Logger.Warning(LogCategory.General, "WebView2 runtime not detected; falling back to the browser.");

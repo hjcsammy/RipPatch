@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace RipPatch.Api;
 
 /// <summary>
@@ -10,18 +12,59 @@ namespace RipPatch.Api;
 /// </summary>
 internal static class LocalizedText
 {
-	public static string CurrentLanguage { get; private set; } = "zh-Hans";
+	public static string CurrentLanguage { get; private set; } = DetectSystemLanguage();
 
 	public static void SetLanguage(string? code)
 	{
 		CurrentLanguage = Normalize(code);
 	}
 
-	public static string Normalize(string? code) => code?.ToLowerInvariant() switch
+	/// <summary>
+	/// 把语言代码归一到「本程序实际支持的两种」之一。
+	///
+	/// <para><b>为什么用前缀而不是完整列表。</b>各平台的标签写法不统一：
+	/// .NET 给 <c>zh-Hans-CN</c>、浏览器给 <c>zh-CN</c>、环境变量常见 <c>zh_CN</c>。
+	/// 这里统一做小写化 + 下划线转连字符，再按 <c>zh</c> 前缀判断：
+	/// 只要是中国话（<c>zh</c>/<c>zh-CN</c>/<c>zh-SG</c>/<c>zh-TW</c>/<c>zh-HK</c>…）都给简体中文。
+	/// 目前没有繁体文案，把繁体用户放到简体界面比塞进英文界面更可用；
+	/// 以后补了繁体文案，只需在这里把 <c>zh-hant*</c>/<c>zh-tw</c>/<c>zh-hk</c>/<c>zh-mo</c>
+	/// 拆出来指向新的语言代码即可。其它任何语言一律回退英文，不猜。</para>
+	/// </summary>
+	public static string Normalize(string? code)
 	{
-		"en" or "en-us" or "en_us" => "en",
-		_ => "zh-Hans",
-	};
+		string tag = code?.Trim().Replace('_', '-').ToLowerInvariant() ?? string.Empty;
+		// 前缀判断要带分隔符：避免 zh 之后直接跟字母的伪标签（例如 "zhxx"）被误判。
+		if (tag == "zh" || tag.StartsWith("zh-", StringComparison.Ordinal))
+		{
+			return "zh-Hans";
+		}
+		return "en";
+	}
+
+	/// <summary>
+	/// 按系统语言决定初始界面语言。
+	///
+	/// <para><b>为什么先看 <see cref="CultureInfo.CurrentUICulture"/>。</b>
+	/// 在 Windows 上它来自已安装的显示语言（MUI），比 <c>CultureInfo.InstalledUICulture</c>
+	/// （系统安装语言）更贴近用户实际看到的界面语言；前者为空或不可变区域性时再退回后者。</para>
+	/// </summary>
+	private static string DetectSystemLanguage()
+	{
+		try
+		{
+			string tag = CultureInfo.CurrentUICulture.Name;
+			if (string.IsNullOrEmpty(tag))
+			{
+				tag = CultureInfo.InstalledUICulture.Name;
+			}
+			return Normalize(tag);
+		}
+		catch (Exception)
+		{
+			// 区域数据被裁剪/损坏时不值得让程序起不来，直接按英文。
+			return "en";
+		}
+	}
 
 	/// <summary>取文案。<paramref name="key"/> 缺英文时回退中文，不会露出 key。</summary>
 	public static string Get(string key)
