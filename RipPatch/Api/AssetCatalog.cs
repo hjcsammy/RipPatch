@@ -22,7 +22,22 @@ internal static class AssetCatalog
 	/// <summary>缓存版本号，供前端判断是否需要重取。</summary>
 	public static int Version => _version;
 
-	private sealed record AssetEntry(IUnityObjectBase Asset, string SearchText);
+	/// <summary>
+	/// 索引里的一条资源。
+	///
+	/// <para><b>为什么把排序键预先算好。</b>「按大小」「按尺寸」排序对 22 万条要做
+	/// 十几万次比较；如果每次比较都去探测体积/尺寸，一次排序要几十秒。
+	/// 这里在<b>建索引时</b>算一次（都是轻量探测，不解码像素），之后排序只比数字。</para>
+	/// </summary>
+	private sealed record AssetEntry(
+		IUnityObjectBase Asset,
+		string SearchText,
+		long? SizeBytes,
+		int Width,
+		int Height)
+	{
+		public long Pixels => (long)Width * Height;
+	}
 
 	/// <summary>导入/重置后调用，让下一次查询重建索引。</summary>
 	public static void Invalidate()
@@ -57,7 +72,22 @@ internal static class AssetCatalog
 						asset.Collection.Name,
 						'\u001f',
 						asset.OriginalPath ?? string.Empty).ToLowerInvariant();
-					entries.Add(new AssetEntry(asset, searchText));
+					// 排序键在这里算一次（轻量探测，不解码像素）。
+					long? size;
+					(int? width, int? height) dims;
+					try
+					{
+						size = AssetProbe.GetSortableSize(asset);
+						dims = AssetProbe.GetSortableDimensions(asset);
+					}
+					catch (Exception)
+					{
+						// 单个资源探测失败不该让整个索引建不起来。
+						size = null;
+						dims = (null, null);
+					}
+
+					entries.Add(new AssetEntry(asset, searchText, size, dims.width ?? 0, dims.height ?? 0));
 				}
 				entries.Sort(static (a, b) => string.CompareOrdinal(a.Asset.ClassName, b.Asset.ClassName));
 				_entries = entries;
@@ -105,6 +135,21 @@ internal static class AssetCatalog
 			list.Reverse();
 		}
 
+		// 「没有数据」的条目（大小/尺寸为 0）在两个方向上都沉到最后。
+		// 上面是整体 Reverse，会连"沉底"一起翻成"置顶"；这里单独拎出来再挪到末尾。
+		// 否则按大小降序时，前几百行全是「—」，用户以为排序坏了。
+		if (sort is "size" or "dimensions")
+		{
+			bool HasValue(AssetEntry e) => sort == "size" ? e.SizeBytes is > 0 : e.Pixels > 0;
+			List<AssetEntry> withValue = list.Where(HasValue).ToList();
+			List<AssetEntry> empty = list.Where(e => !HasValue(e)).ToList();
+			if (empty.Count > 0)
+			{
+				list = withValue;
+				list.AddRange(empty);
+			}
+		}
+
 		IEnumerable<AssetEntry> page = list;
 		if (offset > 0)
 		{
@@ -149,6 +194,33 @@ internal static class AssetCatalog
 		"pathId" => static (a, b) => a.Asset.PathID.CompareTo(b.Asset.PathID),
 		"collection" => static (a, b) => string.Compare(a.Asset.Collection.Name, b.Asset.Collection.Name, StringComparison.OrdinalIgnoreCase),
 		"class" => static (a, b) => string.CompareOrdinal(a.Asset.ClassName, b.Asset.ClassName),
+		// 大小：用建索引时预算好的体积，排序只比数字。
+		// 取不到体积的资源（如 MonoBehaviour）为 null，升序时排在最前。
+		// 0 字节（字体图集这类没有独立数据的资源）在<b>两个方向</b>都沉到最后：
+		// 它们不是"最小的图"，而是"没有数据可比"，放开头只会挡住真正的最小项。
+		"size" => static (a, b) =>
+		{
+			bool aEmpty = a.SizeBytes is null or 0;
+			bool bEmpty = b.SizeBytes is null or 0;
+			if (aEmpty != bEmpty)
+			{
+				return aEmpty ? 1 : -1;
+			}
+			return (a.SizeBytes ?? 0).CompareTo(b.SizeBytes ?? 0);
+		},
+
+		// 尺寸：按像素总数比，1024×1024 排在 2048×512 前面。
+		// 同理：没有宽高（0×0）的沉到最后。
+		"dimensions" => static (a, b) =>
+		{
+			bool aEmpty = a.Pixels == 0;
+			bool bEmpty = b.Pixels == 0;
+			if (aEmpty != bEmpty)
+			{
+				return aEmpty ? 1 : -1;
+			}
+			return a.Pixels.CompareTo(b.Pixels);
+		},
 		_ => static (a, b) => string.CompareOrdinal(a.Asset.ClassName, b.Asset.ClassName),
 	};
 

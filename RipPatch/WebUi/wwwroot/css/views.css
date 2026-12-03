@@ -1716,3 +1716,49 @@ fluent-checkbox {
     font-size: 12px;
     color: var(--text-muted, #9aa0aa);
 }
+/* ---------------------------------------------------------------- 列宽拖动 */
+
+/* 表头右缘的可抓竖线。默认很淡，悬停表头才显形，不干扰阅读。 */
+.col-resizer {
+    position: absolute;
+    top: 0;
+    right: -3px;
+    width: 7px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 2;
+    /* 触摸屏上也能拖，否则会被滚动抢走 */
+    touch-action: none;
+}
+
+.col-resizer::after {
+    content: "";
+    position: absolute;
+    top: 20%;
+    left: 3px;
+    width: 1px;
+    height: 60%;
+    background: transparent;
+    transition: background 120ms linear;
+}
+
+.grid thead th {
+    /* 把手用绝对定位，表头必须是定位上下文 */
+    position: sticky;
+}
+
+.grid thead th:hover .col-resizer::after,
+.col-resizer:hover::after {
+    background: var(--accent, #6b8cff);
+}
+
+/* 拖动期间列宽固定，否则浏览器按内容重新分配，拖出来的宽度不生效 */
+.grid.is-fixed-layout {
+    table-layout: fixed;
+}
+
+/* 拖动中禁止选中文本，否则会画出一片蓝色选区 */
+body.is-resizing-col {
+    user-select: none;
+    cursor: col-resize;
+}

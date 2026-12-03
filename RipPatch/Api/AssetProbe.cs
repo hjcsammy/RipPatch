@@ -100,6 +100,9 @@ internal static class AssetProbe
 
 	#region 尺寸 / 大小
 
+	/// <summary>供列表排序用的尺寸探测（与行展示用的是同一份逻辑）。</summary>
+	public static (int?, int?) GetSortableDimensions(IUnityObjectBase asset) => GetDimensions(asset);
+
 	private static (int?, int?) GetDimensions(IUnityObjectBase asset)
 	{
 		try
@@ -119,6 +122,9 @@ internal static class AssetProbe
 			return (null, null);
 		}
 	}
+
+	/// <summary>供列表排序用的大小探测。探测失败返回 null。</summary>
+	public static int? GetSortableSize(IUnityObjectBase asset) => GetSize(asset);
 
 	private static int? GetSize(IUnityObjectBase asset)
 	{

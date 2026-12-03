@@ -3044,6 +3044,224 @@ function bindDetailGutter() {
     });
 }
 
+// ---------------------------------------------------------------- 列宽
+
+/** 各列的最小宽度，防止拖成 0 后看不见列名。 */
+const COL_MIN = { name: 120, class: 80, coll: 90, size: 70, dim: 80 };
+
+/** 从 localStorage 读回用户拖过的列宽。 */
+function readColumnWidths() {
+    try {
+        const raw = localStorage.getItem('arp.colWidths');
+        return raw ? JSON.parse(raw) : {};
+    } catch {
+        return {};
+    }
+}
+
+function writeColumnWidths(widths) {
+    try {
+        localStorage.setItem('arp.colWidths', JSON.stringify(widths));
+    } catch {
+        // 记不住不影响本次使用
+    }
+}
+
+/**
+ * 把列宽应用到表格。
+ *
+ * <p>表格平时是 auto 布局（内容自适应），一旦用户拖过列宽就切成 fixed，
+ * 否则浏览器会按内容重新分配，拖出来的宽度不生效。</p>
+ */
+function applyColumnWidths() {
+    const widths = readColumnWidths();
+    const keys = Object.keys(widths);
+    if (keys.length === 0) {
+        return;
+    }
+
+    const table = $('asset-table');
+    if (!table) {
+        return;
+    }
+
+    // 用 <colgroup> 而不是给每个 th 设宽度：colgroup 对整列生效，
+    // 列表有几百行时不需要逐个设置。
+    let colgroup = table.querySelector('colgroup');
+    if (!colgroup) {
+        colgroup = document.createElement('colgroup');
+        table.prepend(colgroup);
+    }
+    colgroup.replaceChildren();
+
+    for (const th of table.querySelectorAll('thead th')) {
+        const col = document.createElement('col');
+        const key = th.dataset.col;
+        if (key && widths[key]) {
+            col.style.width = `${widths[key]}px`;
+        }
+        colgroup.append(col);
+    }
+
+    table.classList.add('is-fixed-layout');
+}
+
+/**
+ * 绑定列宽拖动：在表头右边缘出现一条可抓的竖线，按住左右拖即可。
+ *
+ * <p>用 Pointer Events 而不是 mouse 事件：鼠标拖出窗口时仍能收到移动，
+ * 释放也不会丢（配合 setPointerCapture）。</p>
+ */
+function bindColumnResize() {
+    const table = $('asset-table');
+    if (!table) {
+        return;
+    }
+
+    const widths = readColumnWidths();
+    let draggingKey = null;
+    let startX = 0;
+    let startWidth = 0;
+
+    const applyLive = () => {
+        const th = table.querySelector(`thead th[data-col="${draggingKey}"]`);
+        if (!th) {
+            return;
+        }
+        const col = table.querySelectorAll('colgroup col')[th.cellIndex];
+        if (col) {
+            col.style.width = `${Math.round(startWidth)}px`;
+        }
+    };
+
+    for (const th of table.querySelectorAll('thead th')) {
+        const key = th.dataset.col;
+        if (!key) {
+            continue;
+        }
+
+        const handle = document.createElement('span');
+        handle.className = 'col-resizer';
+        handle.title = t('browse.colResizeHint');
+        handle.addEventListener('pointerdown', (event) => {
+            // 拖动时不要触发排序点击
+            event.preventDefault();
+            event.stopPropagation();
+            draggingKey = key;
+            startX = event.clientX;
+            startWidth = th.getBoundingClientRect().width;
+            handle.setPointerCapture?.(event.pointerId);
+            document.body.classList.add('is-resizing-col');
+
+            // 拖动期间切到 fixed 布局，否则宽度会被内容挤回去
+            table.classList.add('is-fixed-layout');
+            if (!table.querySelector('colgroup')) {
+                applyColumnWidths();
+            }
+        });
+
+        handle.addEventListener('pointermove', (event) => {
+            if (draggingKey !== key) {
+                return;
+            }
+            const min = COL_MIN[key] ?? 60;
+            startWidth = Math.max(min, th.getBoundingClientRect().width + (event.clientX - startX));
+            startX = event.clientX;
+            applyLive();
+        });
+
+        const stop = () => {
+            if (draggingKey !== key) {
+                return;
+            }
+            const th2 = table.querySelector(`thead th[data-col="${key}"]`);
+            if (th2) {
+                widths[key] = Math.round(th2.getBoundingClientRect().width);
+                writeColumnWidths(widths);
+            }
+            draggingKey = null;
+            document.body.classList.remove('is-resizing-col');
+        };
+        handle.addEventListener('pointerup', stop);
+        handle.addEventListener('pointercancel', stop);
+
+        // 双击把手 = 恢复这一列的自动宽度
+        handle.addEventListener('dblclick', (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            delete widths[key];
+            writeColumnWidths(widths);
+            const col = table.querySelectorAll('colgroup col')[th.cellIndex];
+            if (col) {
+                col.style.width = '';
+            }
+            const remaining = Object.keys(widths).length;
+            table.classList.toggle('is-fixed-layout', remaining > 0);
+        });
+
+        th.append(handle);
+    }
+
+    applyColumnWidths();
+}
+
+/** 一键恢复所有列宽。 */
+function resetColumnWidths() {
+    try {
+        localStorage.removeItem('arp.colWidths');
+    } catch {
+        /* 忽略 */
+    }
+    const table = $('asset-table');
+    if (!table) {
+        return;
+    }
+    table.querySelector('colgroup')?.remove();
+    table.classList.remove('is-fixed-layout');
+    toast(t('browse.colReset'), 'success');
+}
+// ---------------------------------------------------------------- 网格尺寸
+
+/**
+ * 缩略图三档尺寸。
+ *
+ * <p>网格视图的缩略图是 <c>repeat(auto-fill, minmax(Npx, 1fr))</c>：
+ * N 越小一屏塞得越多。小档适合快速扫图，大档适合看清细节。
+ * 选择记在 localStorage 里，和列表/网格切换一样是"习惯"。</p>
+ */
+const GRID_SIZES = [
+    { id: 's', px: 84, label: 'browse.gridSize.s' },
+    { id: 'm', px: 112, label: 'browse.gridSize.m' },
+    { id: 'l', px: 160, label: 'browse.gridSize.l' },
+];
+
+function getGridSize() {
+    const saved = readStored('arp.gridSize');
+    return GRID_SIZES.find((size) => size.id === saved) ?? GRID_SIZES[1];
+}
+
+function applyGridSize() {
+    const size = getGridSize();
+    const grid = $('asset-grid');
+    if (grid) {
+        grid.style.setProperty('--grid-cell', `${size.px}px`);
+    }
+    const button = $('btn-grid-size');
+    if (button) {
+        // 按钮上直接写当前档位（S/M/L），一眼看出点了会怎样。
+        button.textContent = size.id.toUpperCase();
+        button.title = `${t('browse.gridSize')} · ${t(size.label)}`;
+    }
+}
+
+/** 按 S → M → L 循环。 */
+function cycleGridSize() {
+    const current = getGridSize();
+    const index = GRID_SIZES.findIndex((size) => size.id === current.id);
+    const next = GRID_SIZES[(index + 1) % GRID_SIZES.length];
+    writeStored('arp.gridSize', next.id);
+    applyGridSize();
+}
 // ---------------------------------------------------------------- 工具
 
 function escapeHtml(text) {
@@ -3281,6 +3499,11 @@ function bind() {
     });
 
     applyViewMode();
+    // 列宽：恢复上次拖的结果，并给每个表头挂拖动把手。
+    bindColumnResize();
+    // 网格缩略图尺寸（S/M/L），记住上次选择。
+    applyGridSize();
+    $('btn-grid-size')?.addEventListener('click', cycleGridSize);
 
     $('search').addEventListener('input', debounce(() => {
         state.filter.search = $('search').value ?? '';

@@ -179,6 +179,7 @@
                     <fluent-button appearance="subtle" id="btn-refresh" data-i18n="common.refresh"></fluent-button>
                     <div class="toolbar__spacer"></div>
                     <span class="toolbar__count" id="asset-count">—</span>
+                    <button class="icon-btn icon-btn--text" id="btn-grid-size" type="button" data-i18n-title="browse.gridSize">—</button>
                     <div class="view-toggle" role="group">
                         <button class="view-toggle__btn is-active" id="btn-view-list" type="button" data-i18n-title="browse.viewList">
                             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 3h12v2H2zM2 7h12v2H2zM2 11h12v2H2z"/></svg>
@@ -208,12 +209,12 @@
                                         <button class="row-check row-check--head" id="btn-select-all" type="button"
                                                 data-i18n-title="batch.selectAllHint"></button>
                                     </th>
-                                    <th data-sort="name" class="col-name" data-i18n="browse.col.name"></th>
-                                    <th data-sort="class" class="col-class" data-i18n="browse.col.class"></th>
-                                    <th data-sort="collection" class="col-coll" data-i18n="browse.col.collection"></th>
-                                    <th class="col-size" data-i18n="browse.col.size"></th>
-                                    <th class="col-dim" data-i18n="browse.col.dimensions"></th>
-                                </tr>
+                                    <!-- 每列带 data-col 供列宽记忆；表头右侧可拖动改宽度 -->
+                                    <th data-sort="name" class="col-name" data-col="name" data-i18n="browse.col.name"></th>
+                                    <th data-sort="class" class="col-class" data-col="class" data-i18n="browse.col.class"></th>
+                                    <th data-sort="collection" class="col-coll" data-col="coll" data-i18n="browse.col.collection"></th>
+                                    <th data-sort="size" class="col-size" data-col="size" data-i18n="browse.col.size"></th>
+                                    <th data-sort="dimensions" class="col-dim" data-col="dim" data-i18n="browse.col.dimensions"></th>
                             </thead>
                             <tbody id="asset-rows"></tbody>
                         </table>

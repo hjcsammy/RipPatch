@@ -181,15 +181,56 @@
     --hero-grad-b: #7ee7c1;
 }
 
-/* 切换瞬间给个过渡，避免整屏闪一下；但用户开了「减少动态效果」就不要 */
-@media (prefers-reduced-motion: no-preference) {
-    body,
-    .app,
-    .panel,
-    .table-wrap,
-    .card,
-    .detail {
-        transition: background-color 160ms var(--ease), color 160ms var(--ease);
+/* ---------------------------------------------------------------- 主题切换过渡
+ *
+ * 只在「主题真的变了」的那一小段时间里挂过渡类（.is-theme-switching），
+ * 平时不挂。原因：
+ *   1. 全局 transition 会让所有悬停/按下动画变迟钝，滚动时的重绘也更贵；
+ *   2. 首屏渲染如果挂过渡，会看到颜色从默认值"渐入"，反而像闪了一下。
+ *
+ * 过渡属性只列颜色类，不写 `transition: all`：all 会连布局属性一起过渡，
+ * 切换主题时表格会出现轻微跳动。
+ */
+/* 只对「大块的、数量少的面」做过渡：外壳、侧栏、卡片、标题栏。
+ *
+ * 通配写 `*` 看似省事，但列表里一屏 400 行 × 每行若干单元格，
+ * 挂上过渡后会瞬间产生近万个过渡事件（实测 8666 个），
+ * 切主题时明显掉帧。容器渐变 + 内部元素直接跟随，视觉上是一样的。
+ */
+.is-theme-switching,
+.is-theme-switching .app,
+.is-theme-switching .rail,
+.is-theme-switching .panel,
+.is-theme-switching .main,
+.is-theme-switching .toolbar,
+.is-theme-switching .table-wrap,
+.is-theme-switching .card,
+.is-theme-switching .detail,
+.is-theme-switching .titlebar,
+.is-theme-switching .asset-grid,
+.is-theme-switching .welcome {
+    /* 属性与时长都要显式写并 !important。
+       Fluent 组件库（lib/fluent.js）里有 `transition: all` 的全局规则，
+       它会把时长设成 0s —— 只写属性不写时长的话动画根本不跑（实测踩过）。
+       这里把 duration 也钉死，覆盖掉那条库规则的影响。 */
+    transition-property: background-color, border-color, color, fill, stroke, outline-color, box-shadow !important;
+    transition-duration: 220ms !important;
+    transition-timing-function: var(--ease) !important;
+    transition-delay: 0s !important;
+}
+
+/* 表格行不单独过渡。
+   400 行 × 每行 6 个单元格仍然会产生几千个过渡事件，切主题时肉眼可见地卡。
+   行背景和文字颜色跟随 .table-wrap / .grid 的容器渐变更自然，
+   因为切主题时整块区域是一起变色的。 */
+
+/* 用户开了「减少动态效果」就完全不挂，切换是瞬时的 */
+@media (prefers-reduced-motion: reduce) {
+    .is-theme-switching,
+    .is-theme-switching *,
+    .is-theme-switching *::before,
+    .is-theme-switching *::after {
+        transition: none !important;
     }
 }
 
@@ -897,7 +938,8 @@ code,
 
 .asset-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    /* 单元宽度由 JS 按 S/M/L 写到 --grid-cell 上，默认 112px。 */
+    grid-template-columns: repeat(auto-fill, minmax(var(--grid-cell, 112px), 1fr));
     gap: 10px;
     padding: 10px;
     align-content: start;

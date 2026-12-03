@@ -36,11 +36,37 @@ function readStored() {
     }
 }
 
+/**
+ * 上一次真正生效的配色。首次为 null：
+ * 首屏不该有过渡，否则会看到界面"从默认色渐入"。
+ */
+let lastEffective = null;
+
+/** 过渡类要挂多久。CSS 里的过渡是 220ms，这里多留一点余量。 */
+const SWITCH_CLASS_MS = 260;
+let switchTimer = null;
+
 function apply(mode) {
     const effective = resolve(mode);
-    document.documentElement.dataset.theme = effective;
+    const root = document.documentElement;
+
+    // 只有"配色真的变了"才挂过渡类。
+    // 首次 apply（lastEffective 为 null）和同一配色重复 apply（比如切换语言后重设）都不挂，
+    // 否则界面会在没事发生时整体淡一下，像卡了一下。
+    const changed = lastEffective !== null && lastEffective !== effective;
+    if (changed) {
+        root.classList.add('is-theme-switching');
+        clearTimeout(switchTimer);
+        switchTimer = setTimeout(() => {
+            root.classList.remove('is-theme-switching');
+        }, SWITCH_CLASS_MS);
+    }
+
+    root.dataset.theme = effective;
     // 让浏览器知道当前配色，影响原生滚动条、输入框、右键菜单等
-    document.documentElement.style.colorScheme = effective;
+    root.style.colorScheme = effective;
+    lastEffective = effective;
+
     for (const listener of listeners) {
         try {
             listener(mode, effective);
