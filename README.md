@@ -38,6 +38,13 @@ the exported project is not "opens but won't run" — it can actually be edited 
 > This is a third-party tool. It is **not an official AssetRipper release** and is not
 > affiliated with the upstream project.
 
+> [!IMPORTANT]
+> **Currently Windows (x64) only — macOS support is in progress.**
+> Releases only ship a `win-x64` package. The launch scripts and some features (folder /
+> file pickers, open output folder, shader decompilation) rely on Windows-only components
+> or native libraries and do not work on macOS yet. Linux is not supported either.
+> Progress will be noted here and in [Releases](https://github.com/hjcsammy/RipPatch/releases).
+
 ## Quick Start
 
 ### Just want to use it
@@ -163,6 +170,10 @@ game may need recalibration.
 | [Third-Party Notices](docs/THIRD-PARTY-NOTICES.md) | Dependencies and their licenses |
 
 ## Building
+
+> Building and publishing currently target **Windows (`win-x64`) only**: `tools/arp.ps1`
+> is a PowerShell script, and both the publish output and ShaderRipper's embedded native
+> libraries are `win-x64`. macOS support is in progress.
 
 Requires the **.NET 10 SDK**. Two dependencies are vendored in-tree; `tools/arp.ps1` pins their versions:
 

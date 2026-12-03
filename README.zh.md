@@ -36,6 +36,12 @@ AssetRipper 把游戏资源「搬」成工程，但那是**数据搬运，不是
 
 > 这是第三方工具，**不是 AssetRipper 的官方版本**，与上游项目没有隶属关系。
 
+> [!IMPORTANT]
+> **目前仅支持 Windows（x64），Mac 平台正在适配中。**
+> 发布版只提供 `win-x64` 安装包，启动脚本与部分功能（选择目录 / 文件、打开输出目录、
+> Shader 反编译）依赖 Windows 专有组件或原生库，在 macOS 上尚不可用。
+> Linux 暂未支持。适配进度会在此处与 [Releases](https://github.com/hjcsammy/RipPatch/releases) 更新。
+
 ## 快速开始
 
 ### 只想用的话
@@ -157,6 +163,9 @@ Sprite 的像素化沿用 AssetStudioMod 的那一套，而不是上游「把 `m
 | [第三方声明](docs/THIRD-PARTY-NOTICES.md) | 依赖组件与各自许可 |
 
 ## 构建
+
+> 构建与发布流程目前只面向 **Windows（`win-x64`）**：`tools/arp.ps1` 是 PowerShell 脚本，
+> 发布产物与 ShaderRipper 内置的原生库都是 `win-x64` 的。macOS 适配中。
 
 需要 **.NET 10 SDK**。两个依赖以子模块引入，版本由 `tools/arp.ps1` 自动锁定：
 
