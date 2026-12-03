@@ -16,10 +16,14 @@
              列表多选与滚动自动加载；修复浅色主题白字、弹窗关不掉等问题。
              次版本号 +1 是因为新增了功能，且导出行为多了新选项（默认行为未变）。
 
-             1.1.1（修订）：移除误入仓库的内部调研笔记。 -->
-        <Version>1.1.1</Version>
+             1.1.1（修订）：移除误入仓库的内部调研笔记。
+
+             1.1.2（修订）：界面文案拆成每种语言一个 JSON，新增 <code>.json 即多一种语言；
+             标题栏主题/语言按钮改为弹出菜单；修复「打开输出目录」点了没反应、
+             以及打开成功却报 InvalidOperationException 的问题。 -->
+        <Version>1.1.2</Version>
         <AssemblyVersion>1.0.0.0</AssemblyVersion>
-        <FileVersion>1.1.1.0</FileVersion>
+        <FileVersion>1.1.2.0</FileVersion>
         <!-- 不要往版本号后面追加 "+<commit hash>"。
              .NET SDK 在 git 仓库里默认会加，产物名会变成
              RipPatch-1.0.2+7591558f....-win-x64.zip，既难读又会让
