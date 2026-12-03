@@ -120,7 +120,9 @@ internal static class ApiEndpoints
 
 		return new StatusDto(
 			App: "RipPatch",
-			Version: typeof(StatusDto).Assembly.GetName().Version?.ToString(3) ?? "1.0.0",
+			// 用 InformationalVersion 而不是 AssemblyVersion：后者为了兼容性固定在 1.0.0.0
+			// 上不随版本号变，界面上永远显示 1.0.0，和 releases 里的版本对不上。
+			Version: GetProductVersion(),
 			UnityVersion: unityVersion,
 			Loaded: GameFileLoader.IsLoaded,
 			Exporting: OperationService.Instance.IsBusy,
@@ -129,6 +131,36 @@ internal static class ApiEndpoints
 			SettingsPath: AppSettings.SettingsFilePath);
 	}
 
+	/// <summary>
+	/// 对外显示的版本号（例如 1.1.0）。
+	///
+	/// <para>优先取 csproj 的 <c>&lt;Version&gt;</c>（写入 InformationalVersion），
+	/// 去掉可能存在的 "+commit" 构建元数据；取不到再退回 AssemblyVersion。</para>
+	/// </summary>
+	private static string GetProductVersion()
+	{
+		try
+		{
+			System.Reflection.Assembly assembly = typeof(StatusDto).Assembly;
+			string? informational = assembly
+				.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
+				.OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
+				.FirstOrDefault()?.InformationalVersion;
+
+			if (!string.IsNullOrWhiteSpace(informational))
+			{
+				// 1.1.0+abcdef → 1.1.0
+				int plus = informational.IndexOf('+');
+				return plus >= 0 ? informational[..plus] : informational;
+			}
+
+			return assembly.GetName().Version?.ToString(3) ?? "1.0.0";
+		}
+		catch (Exception)
+		{
+			return "1.0.0";
+		}
+	}
 	#endregion
 
 	#region 资源

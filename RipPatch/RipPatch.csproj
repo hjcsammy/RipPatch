@@ -9,10 +9,15 @@
         <Nullable>enable</Nullable>
 
         <!-- 版本号：1.0.2 修复了两个导出缺陷：
-             导出的 wav 头长度字段为 0（Unity 导入失败）、时间戳子目录套层。 -->
-        <Version>1.0.3</Version>
+             导出的 wav 头长度字段为 0（Unity 导入失败）、时间戳子目录套层。
+
+             1.1.0（次版本）：新增「纯资源文件」导出、文本内容搜索、按岗位导出预设、
+             单资源按原格式/缩放导出、右键复制、批量导出估时与分子目录、
+             列表多选与滚动自动加载；修复浅色主题白字、弹窗关不掉等问题。
+             次版本号 +1 是因为新增了功能，且导出行为多了新选项（默认行为未变）。 -->
+        <Version>1.1.0</Version>
         <AssemblyVersion>1.0.0.0</AssemblyVersion>
-        <FileVersion>1.0.3.0</FileVersion>
+        <FileVersion>1.1.0.0</FileVersion>
         <!-- 不要往版本号后面追加 "+<commit hash>"。
              .NET SDK 在 git 仓库里默认会加，产物名会变成
              RipPatch-1.0.2+7591558f....-win-x64.zip，既难读又会让
