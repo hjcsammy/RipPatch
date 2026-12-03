@@ -64,7 +64,8 @@ publish
 # Local sandbox projects (not part of the build)
 .ignores/
 
-# Release artifacts
+# Release artifacts (each package goes into its own release/<version>/ folder)
+release/
 RipPatch-*.zip
 AssetRipperPatcher-*.zip
 

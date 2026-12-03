@@ -945,7 +945,14 @@ function Invoke-Package {
     $version = (Get-Item -LiteralPath (Join-Path $srcDir 'RipPatch.exe')).VersionInfo.ProductVersion
     if ([string]::IsNullOrWhiteSpace($version)) { $version = 'dev' }
     $zipName = "RipPatch-$version-win-x64.zip"
-    $zipPath = Join-Path $script:RepoRoot $zipName
+
+    # 每次打包的产物单独放一个目录：release\<版本>\，发布 Release 时也从这个目录取包。
+    # 好处：旧版本包不会和新包混在仓库根目录；按版本命名也方便回溯。
+    $releaseDir = Join-Path $script:RepoRoot (Join-Path 'release' $version)
+    if (-not (Test-Path -LiteralPath $releaseDir)) {
+        New-Item -ItemType Directory -Path $releaseDir -Force | Out-Null
+    }
+    $zipPath = Join-Path $releaseDir $zipName
     Remove-Item -LiteralPath $zipPath -Force -ErrorAction SilentlyContinue
 
     # 用 Compress-Archive 会把 pdb 也塞进去，所以先复制一份干净目录再压。
@@ -1010,6 +1017,7 @@ function Invoke-Package {
 
     $zipMb = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1MB, 1)
     Write-Ok "$zipName（$zipMb MB）"
+    Write-Info "产物目录：$releaseDir"
     Write-Info '解压后双击 RipPatch.cmd 即可启动，不需要在几百个文件里找 exe。'
     Write-Info '整个文件夹要一起分发，不要只给 exe。'
     $script:PackagedZip = $zipPath

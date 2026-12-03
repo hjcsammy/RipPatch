@@ -25,8 +25,16 @@
 .PARAMETER NoBuild
     不编译，只启动。没编译过就直接报错。
 
+.PARAMETER Dev
+    本机测试最新代码：忽略 publish\ 里的旧自包含包，先重新编译，再启动 bin\Release。
+    改完代码想立刻看到效果时用这个；平时双击启动不需要它。
+
 .EXAMPLE
     双击运行 → 打开界面
+
+.EXAMPLE
+    powershell -ExecutionPolicy Bypass -File 启动.ps1 -Dev
+    用当前源码的最新构建打开界面（跳过 publish\ 旧包）
 
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File 启动.ps1 -GamePath "D:\Game" -Output "D:\Export"
@@ -38,7 +46,8 @@ param(
     [string]$Output,
     [string]$Only,
     [switch]$Force,
-    [switch]$NoBuild
+    [switch]$NoBuild,
+    [switch]$Dev
 )
 
 $ErrorActionPreference = 'Stop'
@@ -55,16 +64,154 @@ function Say($text, $color = 'Gray') {
 # ---------------------------------------------------------------- 找可执行文件
 
 function Resolve-Exe {
-    # 自包含发布是首选目标：不依赖机器上装了什么，目录也能整个拷走。
-    # bin\Release 只在发布缺失时兜底 —— 但它是 framework-dependent 的，
-    # 换台没装 .NET 的机器就跑不起来，所以不能当作「已经准备好」。
-    if (Test-Path -LiteralPath $publishedExe) { return $publishedExe }
+    # -Dev：测试最新代码，直接锁定 bin\Release，不看 publish\ 里的旧包。
+    if ($Dev) {
+        if (Test-Path -LiteralPath $builtExe) { return $builtExe }
+        return $null
+    }
+
+    # 自包含发布是首选：不依赖机器上装了什么，目录也能整个拷走。
+    # 但它必须是新的 —— 旧发布包也要先用，等于让用户看着上一版界面找新功能。
+    if ((Test-Path -LiteralPath $publishedExe) -and -not (Test-BuildStale $publishedExe)) {
+        return $publishedExe
+    }
+
+    # 发布缺失或已经过期：退回本机编译产物（必要时调用方会先重建）。
+    # bin\Release 是 framework-dependent 的，换台没装 .NET 的机器就跑不起来，
+    # 所以它只在这台开发机上充当「最新代码」的载体。
     if (Test-Path -LiteralPath $builtExe) { return $builtExe }
+    if (Test-Path -LiteralPath $publishedExe) { return $publishedExe }
     return $null
 }
 
 function Test-Published {
     return (Test-Path -LiteralPath $publishedExe)
+}
+
+# ---------------------------------------------------------------- 源码新鲜度
+#
+# 双击启动的语义是「用我刚改的代码打开」。原来的判定只看 publish\ 在不在，
+# 改了代码再双击，用的还是上一次发布的旧程序，界面上看不到新东西。
+# 这里在每次启动前比较一次源码与产物的时间戳，源码更新就自动重建。
+#
+# 为什么重建 bin\Release 而不是重新 publish：
+#   publish 要几分钟，日常改一行代码不值当；bin\Release 是 framework-dependent 的，
+#   在这台装了 .NET 10 的机器上跑得起来，拿来测试足够。
+#   publish\ 仍然只在没有 bin、或者你显式 -Force 时才做。
+
+# 一个新程序，早于这些文件就算「旧了」。只列会改变行为的
+# 源文件和构建描述，不扫 bin/obj/publish（那里面全是产物，扫了永远不相等）。
+#
+# 每项是「目录 + 过滤 + 是否递归」。不能用 `RipPatch\**\*.cs` 这种写法：
+# Split-Path 会把 `**` 当成真实目录名，Test-Path 直接失败，等于什么都没扫到。
+$sourceScans = @(
+    @{ Dir = 'RipPatch\Api';           Filter = '*.cs'; Recurse = $true },
+    @{ Dir = 'RipPatch\Patches';       Filter = '*.cs'; Recurse = $true },
+    @{ Dir = 'RipPatch\Patching';      Filter = '*.cs'; Recurse = $true },
+    @{ Dir = 'RipPatch\Sprites';       Filter = '*.cs'; Recurse = $true },
+    @{ Dir = 'RipPatch\Shader';        Filter = '*.cs'; Recurse = $true },
+    @{ Dir = 'RipPatch\WebUi';         Filter = '*.cs'; Recurse = $true },
+    @{ Dir = 'RipPatch';               Filter = '*.cs'; Recurse = $false },
+    @{ Dir = 'RipPatch';               Filter = '*.csproj'; Recurse = $false },
+    @{ Dir = 'RipPatch\WebUi\wwwroot'; Filter = '*';   Recurse = $true }
+)
+
+# 排除的目录：编译中间产物、依赖库。Plugins 是 Unity 编辑器脚本，
+# 不参与编译、但会原样复制到输出，改了它不该触发 C# 编译（那会白等几十秒）。
+$excludedPattern = '\\(bin|obj)\\|\\Plugins\\|\\lib\\fluent\.js$'
+
+function Get-NewestSourceTime {
+    $newest = [datetime]::MinValue
+    foreach ($scan in $sourceScans) {
+        $dir = Join-Path $root $scan.Dir
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        Get-ChildItem -LiteralPath $dir -Filter $scan.Filter -File -Recurse:$scan.Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -notmatch $excludedPattern } |
+            ForEach-Object {
+                if ($_.LastWriteTime -gt $newest) { $newest = $_.LastWriteTime }
+            }
+    }
+    return $newest
+}
+
+# 产物是否比源码旧。exe 和 wwwroot 分开比：前端资源是「复制」出去的，
+# 只重建 .cs 不会更新它们，所以两边都要看。
+function Test-BuildStale([string]$exe) {
+    if (-not (Test-Path -LiteralPath $exe)) { return $true }
+
+    $newestSource = Get-NewestSourceTime
+    if ($newestSource -eq [datetime]::MinValue) { return $false }
+
+    $exeTime = (Get-Item -LiteralPath $exe).LastWriteTime
+    if ($newestSource -gt $exeTime) { return $true }
+
+    # 前端：拿输出目录里复制过去的那份 wwwroot 跟源码比。
+    $exeDir = Split-Path -Parent $exe
+    $copiedIndex = Join-Path $exeDir 'wwwroot\index.html'
+    if (-not (Test-Path -LiteralPath $copiedIndex)) { return $true }
+    $sourceIndex = Join-Path $root 'RipPatch\WebUi\wwwroot\index.html'
+    if (Test-Path -LiteralPath $sourceIndex) {
+        if ((Get-Item -LiteralPath $sourceIndex).LastWriteTime -gt (Get-Item -LiteralPath $copiedIndex).LastWriteTime) {
+            return $true
+        }
+    }
+    return $false
+}
+
+# 只要 bin\Release 里没有程序、或者程序比源码旧，就编译一次。
+# 用 arp.ps1 build：它会顺带把 wwwroot 等前端资源复制到输出目录。
+function Ensure-BuildUpToDate {
+    $needBuild = (-not (Test-Path -LiteralPath $builtExe)) -or (Test-BuildStale $builtExe)
+    if (-not $needBuild) {
+        return
+    }
+    if (-not (Test-Path -LiteralPath $arp)) {
+        throw "找不到 $arp。启动器必须放在仓库根目录（和 tools\ 同级）。"
+    }
+
+    Say '检测到源码比上次编译新，正在重新编译（只编译不发布，通常几十秒）...' 'Cyan'
+    Say '改过的东西会自动带上，不用手动跑任何命令。' 'DarkGray'
+    Say ''
+
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $arp, 'build', '-Configuration', 'Release')
+    & powershell @argList
+    $code = $LASTEXITCODE
+    if ($code -ne 0 -or -not (Test-Path -LiteralPath $builtExe)) {
+        throw "编译失败（退出码 $code）。上面的红色文字就是原因，也可以单独跑 `"$arp doctor`" 看环境。"
+    }
+    Say ''
+    Say '编译完成。' 'Green'
+    Say ''
+}
+
+#
+# 有没有可以直接启动的程序（按当前模式判断）。
+# 每次进来都现算，不缓存 —— 用户的直觉是「双击一下就该用上我刚改的东西」。
+function Test-Ready {
+    $candidate = Resolve-Exe
+    return $null -ne $candidate
+}
+
+
+# -Dev 模式：只编译 Release，不发布自包含包（省掉几分钟的 publish）。
+function Build-Dev {
+    if (-not (Test-Path -LiteralPath $arp)) {
+        throw "找不到 $arp。启动器必须放在仓库根目录（和 tools\ 同级）。"
+    }
+    Say '编译当前代码（Release）...' 'Cyan'
+    Say '前端文件会随构建一起复制到 bin\Release\net10.0\wwwroot，改完界面也能立刻看到。' 'DarkGray'
+    Say ''
+
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $arp, 'build', '-Configuration', 'Release')
+    & powershell @argList
+    $code = $LASTEXITCODE
+
+    if ($code -ne 0 -or -not (Test-Path -LiteralPath $builtExe)) {
+        throw "编译失败（退出码 $code）。上面的红色文字就是原因，也可以单独跑 `"$arp doctor`" 看环境。"
+    }
+    Say ''
+    Say '编译完成。' 'Green'
+    Say ''
 }
 
 function Build-IfNeeded {
@@ -130,25 +277,61 @@ function Start-App([string]$exe) {
 
 try {
     # 触发构建的条件（按优先级）：
-    #   -Force      → 无条件重新发布
+    #   -Dev        → 只编译不发布，并锁定 bin\Release
+    #   -Force      → 无条件重新发布（打可分发的包时用）
     #   没有发布产物 → 首次运行，或之前只 build 过
+    #   源码比产物新 → 普通双击也会自动增量编译一次，保证「双击就是最新代码」
+    #
     # 只有 bin\Release 而没有 publish\ 时也要构建：bin 是 framework-dependent 的，
     # 换个没装 .NET 的机器就跑不起来，不能算「准备好了」。
-    if ($Force) {
+    if ($Dev) {
+        if ($NoBuild) {
+            if (-not (Test-Ready)) {
+                throw "还没有编译过的程序，且指定了 -NoBuild。先别加 -NoBuild 跑一次 -Dev。"
+            }
+            Say '按 -NoBuild 跳过了编译，直接启动 bin\Release 里的现有程序。' 'Yellow'
+        } else {
+            Build-Dev
+        }
+    } elseif ($Force) {
         Build-IfNeeded
     } elseif (-not (Test-Published)) {
         if ($NoBuild) {
-            if (-not (Resolve-Exe)) {
+            if (-not (Test-Ready)) {
                 throw "还没有编译过的程序，且指定了 -NoBuild。先双击启动器（或跑 `"$arp publish`"）编译一次。"
             }
             Say '按 -NoBuild 跳过了发布，将使用 bin\Release 里的程序（需要本机装有 .NET 10 运行时）。' 'Yellow'
         } else {
             Build-IfNeeded
         }
+    } elseif ($NoBuild) {
+        Say '按 -NoBuild 跳过了「源码是否更新」的检查，直接用现有程序。' 'Yellow'
+    } else {
+        # 普通双击：先看两处产物谁还能用。
+        #   publish\ 还新（源码没超过它）→ 直接启动它，自包含，最快。
+        #   publish\ 缺失或过期           → 用 bin\Release；它比源码旧就先增量编译。
+        # 这样「双击就是最新代码」在两种状态下都成立，而不用每次都重新发布。
+        $publishedUsable = (Test-Path -LiteralPath $publishedExe) -and -not (Test-BuildStale $publishedExe)
+        if (-not $publishedUsable) {
+            if (-not (Test-Path -LiteralPath $publishedExe)) {
+                Say '还没有发布包，改用本机编译的版本启动。' 'DarkGray'
+            } else {
+                Say '发布包过期（上次发布之后又改过代码），改用本机最新编译的版本启动。' 'DarkGray'
+                Say '要更新发布包（分发给别人才需要）请跑：.\tools\arp.ps1 package' 'DarkGray'
+            }
+            if (Test-BuildStale $builtExe) {
+                Ensure-BuildUpToDate
+            }
+            Start-App $builtExe
+            exit 0
+        }
     }
 
     $exe = Resolve-Exe
-    if (-not $exe) { throw '编译完了但找不到 exe，请检查 publish\ 目录。' }
+    if (-not $exe) {
+        if ($Dev) { throw "编译完了但找不到 $builtExe，请检查 bin\Release 目录。" }
+        throw '编译完了但找不到 exe，请检查 publish\ 目录。'
+    }
 
     Start-App $exe
 }
