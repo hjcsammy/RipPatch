@@ -1,17 +1,38 @@
 using System.Globalization;
+using System.Text.Json;
+using AssetRipper.Import.Logging;
 
 namespace RipPatch.Api;
 
 /// <summary>
-/// 界面文案的集中定义。
+/// 界面文案的加载与查找。
+///
+/// <para><b>文案存在哪。</b>每种语言一个 JSON 文件，放在
+/// <c>RipPatch/Localizations/&lt;语言代码&gt;.json</c>（构建时复制到 exe 旁边）。
+/// 文件名去掉扩展名就是 IANA 语言代码，<c>_</c> 与 <c>-</c> 视为等价，
+/// 加一种语言只需往目录里放一个文件，不用改代码。</para>
 ///
 /// <para><b>为什么不用 AssetRipper 的 Localization。</b>那套是源生成器从
-/// <c>Localizations/*.json</c> 生成的、面向服务端 HTML 的静态属性，拿不到
-/// 「某个枚举值对应哪段说明」的结构化数据，也没法把文案随 API 一起发给前端。
-/// 这里用一张显式的双语表，前端拿到 <see cref="Text"/> 就能直接渲染。</para>
+/// <c>Localizations/*.json</c> 生成的编译期常量，拿不到「某个枚举值对应哪段说明」
+/// 这样的结构化查询，也没法把文案随 API 一起发给前端；而且改文案要重新编译。
+/// 这里在运行时读文件并缓存，改完文案重启 exe 即可生效。</para>
+///
+/// <para><b>找不到文件时。</b>回退到英文表，再回退到 key 本身，界面不会因为
+/// 少一个翻译文件而白屏。</para>
 /// </summary>
 internal static class LocalizedText
 {
+	/// <summary>加载不到时用的保底语言。</summary>
+	internal const string FallbackLanguage = "en";
+
+	/// <summary>语言文件的扩展名；目录里其它的文件一律忽略。</summary>
+	private const string FileExtension = ".json";
+
+	/// <summary>文案表缓存：语言代码 -> (文案, 指令键)。</summary>
+	private static readonly Dictionary<string, Entry> Tables = new(StringComparer.OrdinalIgnoreCase);
+
+	private static readonly object LoadLock = new();
+
 	public static string CurrentLanguage { get; private set; } = DetectSystemLanguage();
 
 	public static void SetLanguage(string? code)
@@ -20,25 +41,81 @@ internal static class LocalizedText
 	}
 
 	/// <summary>
-	/// 把语言代码归一到「本程序实际支持的两种」之一。
+	/// 语言选项：<c>Code</c> 等于语言文件名，<c>Name</c> 是完整显示名（tooltip 用），
+	/// <c>Short</c> 是切换按钮上的短名。两个名字都可以在语言文件里声明：
+	/// <c>"@name": "简体中文"</c>、<c>"@short": "中文"</c>，不写就按语言代码生成。
+	/// </summary>
+	public static IReadOnlyList<(string Code, string Name, string Short)> Languages { get; } = BuildLanguageList();
+
+	/// <summary>当前语言的完整文案表，随 /api/text 一次性发给前端。</summary>
+	public static Dictionary<string, string> Export() => new(EntryOf(CurrentLanguage).Strings, StringComparer.Ordinal);
+
+	/// <summary>
+	/// 把语言代码归一到「目录里真实存在的那份文案」。
 	///
-	/// <para><b>为什么用前缀而不是完整列表。</b>各平台的标签写法不统一：
+	/// <para><b>为什么用前缀而不是固定两种。</b>各平台标签写法不统一：
 	/// .NET 给 <c>zh-Hans-CN</c>、浏览器给 <c>zh-CN</c>、环境变量常见 <c>zh_CN</c>。
-	/// 这里统一做小写化 + 下划线转连字符，再按 <c>zh</c> 前缀判断：
-	/// 只要是中国话（<c>zh</c>/<c>zh-CN</c>/<c>zh-SG</c>/<c>zh-TW</c>/<c>zh-HK</c>…）都给简体中文。
-	/// 目前没有繁体文案，把繁体用户放到简体界面比塞进英文界面更可用；
-	/// 以后补了繁体文案，只需在这里把 <c>zh-hant*</c>/<c>zh-tw</c>/<c>zh-hk</c>/<c>zh-mo</c>
-	/// 拆出来指向新的语言代码即可。其它任何语言一律回退英文，不猜。</para>
+	/// 这里统一做小写化 + 下划线转连字符，先找完全匹配，再按前缀把
+	/// <c>zh-CN</c>/<c>zh-SG</c> 归到 <c>zh-Hans</c>、<c>zh-TW</c>/<c>zh-HK</c> 归到
+	/// <c>zh-Hant</c>（有繁体文案时），最后回退英文。以后补了别的语言文件，
+	/// 用户系统里的长标签也能自动对上，不用再来改这里。</para>
 	/// </summary>
 	public static string Normalize(string? code)
 	{
 		string tag = code?.Trim().Replace('_', '-').ToLowerInvariant() ?? string.Empty;
-		// 前缀判断要带分隔符：避免 zh 之后直接跟字母的伪标签（例如 "zhxx"）被误判。
-		if (tag == "zh" || tag.StartsWith("zh-", StringComparison.Ordinal))
+		if (tag.Length == 0)
 		{
-			return "zh-Hans";
+			return FallbackLanguage;
 		}
-		return "en";
+
+		if (ExistingCode(tag) is { } exact)
+		{
+			return exact;
+		}
+
+		// 前缀判断要带分隔符：避免 zh 之后直接跟字母的伪标签（例如 "zhxx"）被误判。
+		int dash = tag.IndexOf('-');
+		string primary = dash < 0 ? tag : tag[..dash];
+		if (primary == "zh")
+		{
+			bool traditional = tag.Contains("hant", StringComparison.Ordinal)
+				|| tag.StartsWith("zh-tw", StringComparison.Ordinal)
+				|| tag.StartsWith("zh-hk", StringComparison.Ordinal)
+				|| tag.StartsWith("zh-mo", StringComparison.Ordinal);
+			// 没有繁体文案时，把繁体用户放到简体界面比塞进英文界面更可用。
+			if (traditional && ExistingCode("zh-hant") is { } traditionalCode)
+			{
+				return traditionalCode;
+			}
+			if (ExistingCode("zh-hans") is { } simplifiedCode)
+			{
+				return simplifiedCode;
+			}
+		}
+
+		if (ExistingCode(primary) is { } languageOnly)
+		{
+			return languageOnly;
+		}
+
+		// 找不到这个语言的文案文件就回退英文，不猜。
+		return FallbackLanguage;
+	}
+
+	/// <summary>取文案。当前语言缺这个 key 时回退英文，再回退 key 本身。</summary>
+	public static string Get(string key)
+	{
+		Dictionary<string, string> table = EntryOf(CurrentLanguage).Strings;
+		if (table.TryGetValue(key, out string? value))
+		{
+			return value;
+		}
+		Dictionary<string, string> fallback = EntryOf(FallbackLanguage).Strings;
+		if (!ReferenceEquals(fallback, table) && fallback.TryGetValue(key, out string? fallbackValue))
+		{
+			return fallbackValue;
+		}
+		return key;
 	}
 
 	/// <summary>
@@ -62,751 +139,166 @@ internal static class LocalizedText
 		catch (Exception)
 		{
 			// 区域数据被裁剪/损坏时不值得让程序起不来，直接按英文。
-			return "en";
+			return FallbackLanguage;
 		}
 	}
 
-	/// <summary>取文案。<paramref name="key"/> 缺英文时回退中文，不会露出 key。</summary>
-	public static string Get(string key)
+	/// <summary>
+	/// 每种语言的显示名：语言文件里可以写 <c>"@name": "简体中文"</c>（完整名）
+	/// 和 <c>"@short": "中文"</c>（按钮上的短名）；不写就按语言代码生成。
+	/// </summary>
+	private static IReadOnlyList<(string Code, string Name, string Short)> BuildLanguageList()
 	{
-		Dictionary<string, string> table = CurrentLanguage == "en" ? En : Zh;
-		if (table.TryGetValue(key, out string? value))
+		List<(string, string, string)> list = new();
+		foreach (string code in LoadedCodes())
 		{
-			return value;
+			Dictionary<string, string> directives = EntryOf(code).Directives;
+			string? declaredName = directives.GetValueOrDefault("@name");
+			string name = string.IsNullOrEmpty(declaredName) ? DisplayName(code) : declaredName;
+			string? shortName = directives.GetValueOrDefault("@short");
+			list.Add((code, name, string.IsNullOrEmpty(shortName) ? code : shortName));
 		}
-		return Zh.TryGetValue(key, out string? fallback) ? fallback : key;
+		return list;
 	}
 
-	/// <summary>语言选项，供前端渲染切换器。</summary>
-	public static IReadOnlyList<(string Code, string Name)> Languages { get; } =
-	[
-		("zh-Hans", "简体中文"),
-		("en", "English"),
-	];
-
-		/// <summary>当前语言的完整文案表，随 /api/text 一次性发给前端。</summary>
-		public static Dictionary<string, string> Export() => new(CurrentLanguage == "en" ? En : Zh, StringComparer.Ordinal);
-
-	private static readonly Dictionary<string, string> Zh = new(StringComparer.Ordinal)
+	/// <summary>
+	/// 语言文件所在的目录：随程序分发的 <c>Localizations\</c>。
+	///
+	/// <para><b>为什么开发期也读输出目录。</b>文案是运行时读的，改 JSON 后重启 exe
+	/// 就能看到，不需要「刷新界面即可见」的体验，所以不必像 wwwroot 那样回指源码目录。
+	/// 发布包有两种布局（同 <see cref="WebUi.WebHost"/>）：文件平铺在 exe 旁边，
+	/// 或 exe 单独在外、其余运行文件在 <c>bin\</c> 下。</para>
+	/// </summary>
+	private static string ResolveLocalizationDirectory()
 	{
-		// ---- 通用 ----
-		["app.name"] = "RipPatch",
-		["nav.browse"] = "资源",
-		["nav.tree"] = "文件",
-		["nav.export"] = "导出",
-		["nav.settings"] = "设置",
-		["nav.log"] = "日志",
-		["nav.about"] = "关于",
-		["nav.import"] = "导入",
-		["nav.reset"] = "重置",
-		["nav.needsImport"] = "请先导入游戏文件",
-		["common.save"] = "保存设置",
-		["common.refresh"] = "刷新",
-		["common.cancel"] = "取消",
-		["common.ok"] = "确定",
-		["common.close"] = "关闭",
-		["common.browse"] = "浏览…",
-		["common.loadMore"] = "加载更多",
-		["common.noChange"] = "没有改动。",
-		["common.saved"] = "设置已保存",
-		["common.ready"] = "就绪",
-		["common.importing"] = "正在导入…",
-		["common.exporting"] = "正在导出…",
-		["common.failed"] = "失败",
-		["common.loading"] = "读取中…",
-		["common.empty"] = "该资源没有可视化预览。",
-		["common.notImage"] = "图片无法解码。",
-		["common.readFailed"] = "读取失败",
-		["common.yes"] = "是",
-		["common.no"] = "否",
+		string local = Path.Combine(AppContext.BaseDirectory, "Localizations");
+		if (Directory.Exists(local))
+		{
+			return local;
+		}
+		return Path.Combine(AppContext.BaseDirectory, "bin", "Localizations");
+	}
 
-		// ---- 欢迎页 ----
-		["welcome.title1"] = "把游戏资源",
-		["welcome.title2"] = "还原成可编辑工程",
-		["welcome.lead"] = "把 Unity 游戏资源还原成可直接打开的工程。自动修复 Shader、Sprite 网格与轮廓、Alpha 纹理、旧版字体，并补齐缺失的包依赖。",
-		["welcome.pickFolder"] = "选择游戏目录",
-		["welcome.pickFile"] = "选择单个文件",
-		["welcome.fact.assets"] = "资源",
-		["welcome.fact.collections"] = "集合",
-		["welcome.fact.scenes"] = "场景",
-		["welcome.fact.failed"] = "失败文件",
-
-		// ---- 资源浏览 ----
-		["browse.search"] = "搜索名称、类名、路径…",
-		["browse.col.name"] = "名称",
-		["browse.col.class"] = "类型",
-		["browse.col.collection"] = "集合",
-		["browse.col.size"] = "大小",
-		["browse.col.dimensions"] = "尺寸",
-		["browse.empty"] = "还没有导入任何文件。",
-		["browse.noMatch"] = "没有匹配的资源。",
-		["browse.detailPlaceholder"] = "选中左侧一行查看详情",
-		["browse.selectFromEmpty"] = "选择游戏目录",
-		["browse.allClasses"] = "全部",
-		["browse.importHint"] = "导入文件后可按类型筛选。",
-		["browse.counting"] = "正在统计…",
-		["browse.allLoaded"] = "已全部显示（共 {count} 条）",
-		["browse.scrollForMore"] = "已显示 {shown} / {total}，继续下滑自动加载",
-		["browse.autoLoading"] = "正在加载…（已显示 {shown} / {total}）",
-		["panel.classes"] = "资源类型",
-		["panel.import"] = "导入游戏",
-		["panel.tree"] = "文件与集合",
-		["panel.export"] = "导出选项",
-		["panel.settings"] = "配置说明",
-		["panel.log"] = "日志来源",
-		["panel.treeHint"] = "在右侧展开 bundle 与集合，点集合可跳转到资源列表。",
-		["panel.exportHint"] = "导出会把全部资源写成 Unity 工程，并应用已注册的补丁。",
-		["panel.settingsHint"] = "改动会立即写入设置文件；导入资源后设置会被锁定。",
-		["panel.logHint"] = "包含导入、处理、导出与补丁的诊断信息。",
-
-		// ---- 侧栏事实 ----
-		["side.assets"] = "资源总数",
-		["side.bundles"] = "bundle 数",
-		["side.collections"] = "集合文件",
-		["side.failedFiles"] = "失败文件",
-		["side.targetVersion"] = "Unity 版本",
-		["side.outputDir"] = "输出目录",
-		["side.settingsFile"] = "设置文件",
-		["side.loaded"] = "已导入",
-		["side.settingsLocked"] = "已锁定 · 需先重置",
-		["side.settingsEditable"] = "可编辑",
-		["side.currentExportOptions"] = "当前导出选项",
-		["side.logSource"] = "来源",
-		["side.logSourceGeneral"] = "General",
-		["side.entriesBuffered"] = "缓冲条数",
-		["side.webview"] = "渲染引擎",
-		["side.matched"] = "当前筛选",
-		["side.sortBy"] = "排序",
-		["side.importNote"] = "支持整个游戏目录，也支持单个 .assets / .bundle / .apk / .xapk 文件。",
-		["side.reimportHint"] = "重新导入",
-		["side.replaceWarning"] = "当前已导入资源。再次导入会清空现有索引，请先完成导出。",
-
-		// ---- 重置 ----
-		["reset.title"] = "重置并释放资源",
-		["reset.confirm"] = "这会断开当前导入的游戏文件、清空资源索引并删除导出记录。设置项会重新变为可编辑。确定继续吗？",
-		["reset.done"] = "已重置",
-
-		// ---- 详情 ----
-		["detail.tab.preview"] = "预览",
-		["detail.tab.info"] = "属性",
-		["detail.tab.text"] = "文本",
-		["detail.tab.json"] = "JSON",
-		["detail.tab.yaml"] = "YAML",
-            ["detail.tab.fields"] = "字段",
-            ["detail.fieldsUnavailable"] = "这个资源没有可解码的脚本字段。",
-		["detail.tab.tree"] = "层级",
-		["detail.treeUnavailable"] = "这个资源没有组件层级（只有 GameObject 和组件才显示）。",
-		["detail.fieldsFilter"] = "过滤字段名或值…",
-		["detail.fieldsNoMatch"] = "没有匹配的字段。",
-		["detail.treeJump"] = "点击打开这个资源",
-		["export.health"] = "检查工程",
-		["health.title"] = "工程健康检查",
-		["health.close"] = "收起",
-		["health.running"] = "检查中…",
-		["health.scanned"] = "扫描 {count} 个资源",
-		["health.scripts"] = "脚本 {resolved}/{total} 可解析",
-            ["detail.fieldsCount"] = "{count} 个字段 · {type}",
-            ["detail.fieldRefHint"] = "引用 pathId {id}",
-		["detail.downloadGlb"] = "下载 GLB 模型",
-		["detail.downloadFont"] = "下载字体文件",
-		["detail.pngPreview"] = "PNG 预览",
-		["theme.switch"] = "切换主题",
-		["theme.mode.system"] = "跟随系统",
-		["theme.mode.dark"] = "深色",
-		["theme.mode.light"] = "浅色",
-		["export.onlyTitle"] = "导出内容筛选",
-		["export.onlyHint"] = "留空导出全部。点下面的类型可快速添加；多个用逗号分隔，支持 * 通配。依赖会自动带上。",
-		["export.onlyPlaceholder"] = "例如 Sprite,Texture2D 或 Sprite*",
-		["export.onlyClear"] = "清空",
-		["export.onlyStrict"] = "只保留匹配的类型，不跟依赖（引用会断，适合快速查看）",
-		["browse.viewList"] = "列表视图",
-		["browse.viewGrid"] = "网格视图（缩略图）",
-		["browse.gridSize"] = "缩略图尺寸",
-		["browse.gridSize.s"] = "小",
-		["browse.gridSize.m"] = "中",
-		["browse.gridSize.l"] = "大",
-		["browse.colResizeHint"] = "拖动改列宽，双击恢复",
-		["browse.colReset"] = "已恢复默认列宽",
-		["batch.selectAllHint"] = "全选当前已加载的行（Ctrl+A）",
-		["batch.multiSelectHint"] = "Ctrl+点击勾选，Shift+点击连选，Esc 取消",
-		["batch.selected"] = "已选 {count} 项",
-		["batch.export"] = "导出所选",
-		["batch.clear"] = "取消选择",
-		["batch.invert"] = "反选",
-		["batch.invertHint"] = "已勾选的取消、未勾选的勾上（只作用于当前已加载的行）",
-		["batch.toggleHint"] = "勾选 / 取消勾选（不用按 Ctrl）",
-		["batch.done"] = "已导出 {ok} 个文件 → {path}",
-		["batch.donePartial"] = "成功 {ok} 个，失败 {failed} 个（失败的仍保持选中，可直接重试）",
-		["batch.subfolder"] = "按资源类型分子文件夹",
-		["batch.subfolderHint"] = "所有 Sprite 进 Sprite\\、贴图进 Texture2D\\，适合一次导完再整包交给程序",
-		["detail.modelUnavailable"] = "无法预览这个模型",
-		["detail.modelHint"] = "拖动旋转，滚轮缩放",
-		["context.exportOne"] = "导出这个文件",
-		["context.exportOneHint"] = "图片存 PNG，模型存 GLB，音频存原格式",
-		["context.pickOutput"] = "选择导出目录",
-		["context.typeOutput"] = "输入导出目录的完整路径：",
-		["context.exporting"] = "正在导出 {name}…",
-		["context.exported"] = "已导出 → {path}",
-		["context.exportFailed"] = "导出失败",
-		["context.exportOriginal"] = "导出原尺寸 / 原格式",
-		["context.exportOriginalHint"] = "不转 PNG，按它自己的格式存（适合交给程序或再次导入）",
-		["context.copyName"] = "复制名称",
-		["context.copyNameHint"] = "复制到剪贴板，粘到工单或聊天里不用手敲",
-		["context.copyProps"] = "复制属性",
-		["context.copyPropsHint"] = "把属性表按「名称: 值」逐行复制",
-		["context.copyPath"] = "复制资源路径",
-		["context.copyPathHint"] = "集合路径 + pathId，便于定位同一份资源",
-		["context.copySucceeded"] = "已复制",
-		["context.copyFailed"] = "复制失败（浏览器可能禁止访问剪贴板）",
-		["context.exportSelected"] = "导出勾选的 {count} 项…",
-		["context.exportSelectedHint"] = "右键时已多选了这几项，直接按批量导出处理",
-		["context.exportPreview"] = "导出预览图…",
-		["context.exportPreviewHint"] = "和右侧预览看到的是同一张图",
-		["detail.prop.className"] = "类名",
-		["detail.prop.collection"] = "集合",
-		["detail.prop.collectionPath"] = "集合路径",
-		["detail.prop.originalPath"] = "原始路径",
-		["detail.prop.originalName"] = "原始文件名",
-		["detail.prop.extension"] = "扩展名",
-		["detail.prop.mainAsset"] = "主资源",
-		["detail.prop.assetBundle"] = "AssetBundle",
-		["detail.prop.size"] = "尺寸",
-
-		// ---- 导出 ----
-		["export.title"] = "导出 Unity 工程",
-		["export.title.raw"] = "导出资源文件",
-		["export.lead.raw"] = "只产出图片 / 模型 / 音频 / 文本等原始文件，按类型分目录，不生成 Unity 工程。",
-		["export.lead"] = "把已导入的资源写成可在 Unity 中直接打开的工程目录。",
-		["export.pathPlaceholder"] = "输出目录，例如 D:\\Exports\\MyGame",
-		["export.pickDir"] = "选择目录…",
-		["export.subfolder"] = "在输出目录下创建时间戳子文件夹",
-		["export.modeTitle"] = "导出成什么",
-		["export.modeHint"] = "选「纯资源文件」则只产出图片/模型/音频/文本等裸文件，不生成 Unity 工程。",
-		["export.mode.project"] = "Unity 工程",
-		["export.mode.project.desc"] = "带 Assets / ProjectSettings / Packages，可以用 Unity 打开继续改",
-		["export.mode.raw"] = "纯资源文件",
-		["export.mode.raw.desc"] = "只要 png / glb / wav / txt 等原始文件，按类型分目录，不生成工程结构",
-		["export.start"] = "开始导出",
-		["export.openOutput"] = "打开输出目录",
-		["export.preparing"] = "准备中…",
-		["export.needLoad"] = "请先导入游戏文件。",
-		["export.needPath"] = "请先选择输出目录。",
-		["export.done"] = "导出完成",
-		["export.failed"] = "导出失败",
-		["export.completed"] = "完成：",
-		["import.done"] = "导入完成",
-		["import.failed"] = "导入失败",
-
-		// ---- 按岗位的导出预设 ----
-		["preset.title"] = "按岗位导出",
-		["preset.hint"] = "点一下就把下面「导出内容筛选」填好；填完还能继续改，不会锁死。",
-		["preset.art.image"] = "只要图片",
-		["preset.art.image.desc"] = "Sprite 切图与 Texture2D 贴图，适合看 UI、参考美术、找素材",
-		["preset.art.model"] = "只要模型与材质",
-		["preset.art.model.desc"] = "Mesh 与 Material，材质引用的贴图和 shader 会一起带上",
-		["preset.art.animation"] = "只要动画",
-		["preset.art.animation.desc"] = "AnimationClip、AnimatorController，适合看动作和特效节奏",
-		["preset.plan.text"] = "只要文案与配置表",
-		["preset.plan.text.desc"] = "所有 TextAsset（.json / .csv / .txt / .xml…），不开 Unity 也能看数值",
-		["preset.filled"] = "已填入筛选：{only}",
-		["preset.missing"] = "这个包里没有 {only} 类型的资源。",
-		["preset.estimated"] = "预计约 {count} 个文件",
-
-		// ---- 文本内容搜索 ----
-		["search.text.button"] = "搜内容",
-		["search.text.placeholder"] = "在配置表 / 文案里搜内容，例如道具 ID 或一句台词",
-		["search.text.hint"] = "只搜文本资源（TextAsset）。多个关键词用空格分隔，需全部命中。",
-		["search.text.run"] = "搜索",
-		["search.text.searching"] = "正在扫描文本资源…",
-		["search.text.empty"] = "输入关键词后回车。",
-		["search.text.noResult"] = "没有找到包含这些关键词的文本资源。",
-		["search.text.summary"] = "扫描 {scanned} 个文本资源，{matched} 个命中，共 {total} 处",
-		["search.text.truncated"] = "（已达上限，还有 {skipped} 个资源未扫描）",
-		["search.text.line"] = "第 {line} 行",
-		["search.text.open"] = "在文本标签里打开",
-		["search.text.view"] = "看全文",
-		["search.text.viewHint"] = "打开整份文本，关键词已高亮",
-		["search.text.viewLoading"] = "正在读取全文…",
-		["textViewer.copy"] = "复制全文",
-		["textViewer.hits"] = "{count} 处命中",
-		["textViewer.lines"] = "{count} 行",
-
-		// ---- 批量导出 ----
-		["batch.eta"] = "约 {time}",
-		["batch.etaInstant"] = "不到 1 秒",
-		["batch.etaHint"] = "按前几项的实际速度估算",
-		["batch.openAfter"] = "导出后打开文件夹",
-		["batch.keepFolder"] = "记住这个文件夹，下次直接用",
-
-		// ---- 设置 ----
-		["settings.locked"] = "已经导入资源，设置已锁定。请先重置再修改。",
-		["settings.group.import"] = "导入",
-		["settings.group.processing"] = "处理",
-		["settings.group.export"] = "导出",
-		["settings.group.experimental"] = "实验性",
-
-		// 设置项标题
-		["setting.Import.ScriptContentLevel"] = "脚本内容级别",
-		["setting.Import.StreamingAssetsMode"] = "StreamingAssets 处理",
-		["setting.Import.DefaultVersion"] = "默认 Unity 版本",
-		["setting.Import.TargetVersion"] = "目标 Unity 版本",
-		["setting.Processing.EnablePrefabOutlining"] = "Prefab 展开",
-		["setting.Processing.EnableStaticMeshSeparation"] = "静态网格拆分",
-		["setting.Processing.EnableAssetDeduplication"] = "资源去重",
-		["setting.Processing.RemoveNullableAttributes"] = "移除可空注解",
-		["setting.Processing.PublicizeAssemblies"] = "程序集公开化",
-		["setting.Processing.BundledAssetsExportMode"] = "内嵌资源导出",
-		["setting.Export.AudioExportFormat"] = "音频格式",
-		["setting.Export.ImageExportFormat"] = "图片格式",
-		["setting.Export.LightmapTextureExportFormat"] = "Lightmap 格式",
-		["setting.Export.ScriptExportMode"] = "脚本导出模式",
-		["setting.Export.ScriptLanguageVersion"] = "脚本语言版本",
-		["setting.Export.ScriptTypesFullyQualified"] = "脚本类型全限定",
-		["setting.Export.ShaderExportMode"] = "Shader 导出模式",
-		["setting.Export.SpriteExportMode"] = "Sprite 导出模式",
-		["setting.Export.TextExportMode"] = "文本导出模式",
-		["setting.Export.TerrainExportMode"] = "地形导出模式",
-		["setting.Export.ExportUnreadableAssets"] = "导出不可读资源",
-		["setting.Export.PreferOriginalTextureExtension"] = "优先原始纹理扩展名",
-		["setting.Export.SaveSettingsToDisk"] = "保存设置到磁盘",
-
-		// 设置项说明（与原始 WebUI 对齐）
-		["setting.Import.DefaultVersion.desc"] = "版本号在游戏文件中缺失时使用的 Unity 版本。",
-		["setting.Import.TargetVersion.desc"] = "把所有资源转换到的目标 Unity 版本。实验性。",
-		["setting.Processing.EnablePrefabOutlining.desc"] = "把 Prefab 的层级展开成独立资源，便于阅读但文件更多。",
-		["setting.Processing.EnableStaticMeshSeparation.desc"] = "把合并的静态网格拆回原始网格。",
-		["setting.Processing.EnableAssetDeduplication.desc"] = "内容完全相同的资源只导出一份，其余改写为指向它的引用（GUID 与 fileID 一并保持一致，所以不会出现 Missing）。只处理纹理、网格、音频、着色器、材质等纯数据类型；每条资源必须独占一个导出集合。实验性。",
-		["setting.Processing.RemoveNullableAttributes.desc"] = "导出脚本时移除可空引用注解。",
-		["setting.Processing.PublicizeAssemblies.desc"] = "把程序集的 internal 成员改成 public。",
-		["setting.Export.ScriptTypesFullyQualified.desc"] = "反编译脚本里的类型引用使用完全限定名。",
-		["setting.Export.ExportUnreadableAssets.desc"] = "连无法完整解析的资源也一并导出（可能产出不完整的文件）。",
-		["setting.Export.PreferOriginalTextureExtension.desc"] = "纹理有原始扩展名（如 .png）时优先使用它，而不是所选格式。",
-		["setting.Export.SaveSettingsToDisk.desc"] = "把当前设置写入程序目录的 AssetRipper.Settings.json。",
-
-		// ---- 下拉选项：显示名 ----
-		["opt.ShaderExportMode.Dummy"] = "虚拟着色器（Dummy Shader）",
-		["opt.ShaderExportMode.Yaml"] = "Yaml 资源",
-		["opt.ShaderExportMode.Decompile"] = "反编译",
-		["opt.SpriteExportMode.Yaml"] = "Yaml",
-		["opt.SpriteExportMode.Native"] = "Unity",
-		["opt.SpriteExportMode.Texture2D"] = "纹理（Texture）",
-		["opt.AudioExportFormat.Yaml"] = "Yaml",
-		["opt.AudioExportFormat.Native"] = "原始格式（Raw）",
-		["opt.AudioExportFormat.PreferWav"] = "转换成 WAV",
-		["opt.AudioExportFormat.Default"] = "默认",
-		["opt.TextExportMode.Bytes"] = "字节（Bytes）",
-		["opt.TextExportMode.Txt"] = "纯文本（Plain Text）",
-		["opt.TextExportMode.Parse"] = "解析（Parse）",
-		["opt.ScriptExportMode.Decompiled"] = "反编译",
-		["opt.ScriptExportMode.Hybrid"] = "混合",
-		["opt.ScriptExportMode.DllExportWithRenaming"] = "导出重命名后的 DLL",
-		["opt.ScriptExportMode.DllExportWithoutRenaming"] = "导出未重命名的 DLL",
-		["opt.ScriptContentLevel.Level0"] = "0 级",
-		["opt.ScriptContentLevel.Level1"] = "1 级",
-		["opt.ScriptContentLevel.Level2"] = "2 级",
-		["opt.ScriptContentLevel.Level3"] = "3 级",
-		["opt.BundledAssetsExportMode.GroupByAssetType"] = "按资源类型分组",
-		["opt.BundledAssetsExportMode.GroupByBundleName"] = "按包名分组",
-		["opt.BundledAssetsExportMode.DirectExport"] = "直接导出",
-		["opt.StreamingAssetsMode.Ignore"] = "忽略",
-		["opt.StreamingAssetsMode.Extract"] = "提取",
-
-		// ---- 下拉选项：说明（选中后显示）----
-		["desc.ShaderExportMode.Dummy"] = "导出色着色器为虚拟着色器。虽然保留了 Properties 和 FallBack 等数据，但使用通用且不透明的着色器代码。",
-		["desc.ShaderExportMode.Yaml"] = "导出为 Yaml 资源。实验性，仅可用于在 Unity Editor 中查看，Editor 可能随机损坏这些文件。",
-		["desc.ShaderExportMode.Decompile"] = "导出为 ShaderLab 反编译结果。本构建通过 ShaderRipper 完整反编译（上游已移除该功能）。",
-		["desc.SpriteExportMode.Yaml"] = "导出成可在文本编辑器中查看的 Yaml 资源。这是确保精准恢复所有 Sprite 元数据的唯一模式。打进图集的 Sprite 会被 RipPatch 拆成独立纹理，不会变成看不见的 .asset。",
-		["desc.SpriteExportMode.Native"] = "导出为 Unity 原生 Sprite 格式（网格与轮廓写入 .meta）。不能在 Unity 外查看。",
-		["desc.SpriteExportMode.Texture2D"] = "导出为 Sprite Sheet 图片。可在 Unity 外查看，但导出速度更慢。",
-		["desc.AudioExportFormat.Default"] = "按 FSB 里内嵌的内容类型导出。大多数是 WAV，部分是 OGG。",
-		["desc.AudioExportFormat.Yaml"] = "导出为 Yaml 资源和 resS 文件。安全选项，出问题时可作为备份。",
-		["desc.AudioExportFormat.Native"] = "原始 FSB 音频。无法导入 Unity，仅建议高级用户使用。",
-		["desc.AudioExportFormat.PreferWav"] = "把所有音频转换成 WAV。不建议导入 Unity 时使用，可能因重压缩损失音质。",
-		["desc.TextExportMode.Bytes"] = "把 Text Asset 的原始数据导出为 .bytes 文件。",
-		["desc.TextExportMode.Txt"] = "导出为纯文本文件（.txt）。",
-		["desc.TextExportMode.Parse"] = "导出为纯文本并猜测正确扩展名（例如 JSON 用 .json）。",
-		["desc.ScriptExportMode.Decompiled"] = "用 ILSpy 反编译生成 C# 源码。可靠但耗时，且可能包含许多编译错误。",
-		["desc.ScriptExportMode.Hybrid"] = "Assembly-CSharp 之类的特殊程序集反编译，其余以编译后的 DLL 导出。",
-		["desc.ScriptExportMode.DllExportWithRenaming"] = "尚未实现。",
-		["desc.ScriptExportMode.DllExportWithoutRenaming"] = "程序集以编译后的 DLL 导出。Unity 可能会覆写 Assembly-CSharp 之类的特殊程序集。",
-		["desc.ScriptContentLevel.Level0"] = "不导出脚本。",
-		["desc.ScriptContentLevel.Level1"] = "反编译导出时移除方法体。",
-		["desc.ScriptContentLevel.Level2"] = "默认。Mono 游戏导出完整方法，IL2Cpp 游戏导出占位方法。",
-		["desc.ScriptContentLevel.Level3"] = "尽可能安全地恢复 IL2Cpp 方法。",
-		["desc.BundledAssetsExportMode.GroupByAssetType"] = "内嵌资源与其他文件中的资源同样处理。",
-		["desc.BundledAssetsExportMode.GroupByBundleName"] = "内嵌资源按 AssetBundle 名称分组。",
-		["desc.BundledAssetsExportMode.DirectExport"] = "内嵌资源不分组直接导出。",
-		["desc.StreamingAssetsMode.Ignore"] = "跳过 StreamingAssets 目录。某些游戏会因此导出失败，但速度更快、体积更小。",
-		["desc.StreamingAssetsMode.Extract"] = "原样提取 StreamingAssets 目录内容。",
-		["desc.Export.ImageExportFormat"] = "这会影响所有导出的图片。",
-		["desc.Export.LightmapTextureExportFormat"] = "这会影响所有导出的光照贴图。",
-		["desc.Export.ScriptLanguageVersion"] = "反编译脚本时使用的 C# 语言版本。",
-
-		// ---- 日志 ----
-		["log.filter"] = "过滤日志…",
-		["log.autoscroll"] = "自动滚动",
-		["log.clear"] = "清空视图",
-		["log.empty"] = "暂无日志。导入或导出时这里会实时输出。",
-
-		// ---- 对话框 ----
-		["dialog.pickGameFolder"] = "选择游戏目录",
-		["dialog.pickGameFile"] = "选择游戏文件",
-		["dialog.pickOutput"] = "选择导出目录",
-		["dialog.allFiles"] = "所有文件 (*.*)",
-		["dialog.pathPlaceholder"] = "输入路径",
-		["dialog.pathRequired"] = "路径不能为空。",
-	};
-
-	private static readonly Dictionary<string, string> En = new(StringComparer.Ordinal)
+	/// <summary>
+	/// 目录里实际存在的语言代码，英文在前、其余按字母序。
+	///
+	/// <para>每次都重新扫目录而不是在静态构造里缓存：这样「多拷一个 json 进来」
+	/// 之后即使不重启也能被新的语言列表看到，代价只是几个文件名的列举。</para>
+	/// </summary>
+	private static List<string> LoadedCodes()
 	{
-		["app.name"] = "RipPatch",
-		["nav.browse"] = "Assets",
-		["nav.tree"] = "Files",
-		["nav.export"] = "Export",
-		["nav.settings"] = "Settings",
-		["nav.log"] = "Log",
-		["nav.about"] = "About",
-		["nav.import"] = "Import",
-		["nav.reset"] = "Reset",
-		["nav.needsImport"] = "Import game files first",
-		["common.save"] = "Save settings",
-		["common.refresh"] = "Refresh",
-		["common.cancel"] = "Cancel",
-		["common.ok"] = "OK",
-		["common.close"] = "Close",
-		["common.browse"] = "Browse…",
-		["common.loadMore"] = "Load more",
-		["common.noChange"] = "Nothing changed.",
-		["common.saved"] = "Settings saved",
-		["common.ready"] = "Ready",
-		["common.importing"] = "Importing…",
-		["common.exporting"] = "Exporting…",
-		["common.failed"] = "Failed",
-		["common.loading"] = "Loading…",
-		["common.empty"] = "No visual preview for this asset.",
-		["common.notImage"] = "Image could not be decoded.",
-		["common.readFailed"] = "Load failed",
-		["common.yes"] = "Yes",
-		["common.no"] = "No",
+		string directory = ResolveLocalizationDirectory();
+		List<string> codes = new();
+		if (Directory.Exists(directory))
+		{
+			foreach (string file in Directory.EnumerateFiles(directory, "*" + FileExtension))
+			{
+				string code = Path.GetFileNameWithoutExtension(file);
+				if (code.Length > 0)
+				{
+					codes.Add(code);
+				}
+			}
+		}
+		codes.Sort(StringComparer.OrdinalIgnoreCase);
+		// 英文是回退语言，固定排第一个：切换器从它出发能轮遍所有语言。
+		codes.RemoveAll(static code => string.Equals(code, FallbackLanguage, StringComparison.OrdinalIgnoreCase));
+		codes.Insert(0, FallbackLanguage);
+		// 去重：zh-Hans.json 与 zh_hans.json 不该算两种语言。
+		List<string> unique = new();
+		foreach (string code in codes)
+		{
+			if (!unique.Exists(existing => string.Equals(existing, code, StringComparison.OrdinalIgnoreCase)))
+			{
+				unique.Add(code);
+			}
+		}
+		return unique;
+	}
 
-		["welcome.title1"] = "Turn game assets",
-		["welcome.title2"] = "back into an editable project",
-		["welcome.lead"] = "Turn Unity game assets into a project you can open right away. Fixes shaders, sprite meshes and outlines, alpha textures and legacy fonts, and fills in missing package dependencies.",
-		["welcome.pickFolder"] = "Choose game folder",
-		["welcome.pickFile"] = "Choose a file",
-		["welcome.fact.assets"] = "Assets",
-		["welcome.fact.collections"] = "Collections",
-		["welcome.fact.scenes"] = "Scenes",
-		["welcome.fact.failed"] = "Failed files",
+	/// <summary>把标签归一到一个「目录里真实存在的文件名」；不存在返回 null。</summary>
+	private static string? ExistingCode(string tag)
+	{
+		foreach (string code in LoadedCodes())
+		{
+			if (string.Equals(code, tag, StringComparison.OrdinalIgnoreCase))
+			{
+				return code;
+			}
+		}
+		return null;
+	}
 
-		["browse.search"] = "Search name, class, path…",
-		["browse.col.name"] = "Name",
-		["browse.col.class"] = "Type",
-		["browse.col.collection"] = "Collection",
-		["browse.col.size"] = "Size",
-		["browse.col.dimensions"] = "Dimensions",
-		["browse.empty"] = "No files imported yet.",
-		["browse.noMatch"] = "No matching assets.",
-		["browse.detailPlaceholder"] = "Select a row to see details",
-		["browse.selectFromEmpty"] = "Choose game folder",
-		["browse.allClasses"] = "All",
-		["browse.importHint"] = "Import files to filter by type.",
-		["browse.counting"] = "Counting…",
-		["browse.allLoaded"] = "All {count} shown",
-		["browse.scrollForMore"] = "{shown} / {total} shown — keep scrolling to load",
-		["browse.autoLoading"] = "Loading… ({shown} / {total})",
-		["panel.classes"] = "Asset types",
-		["panel.import"] = "Import game",
-		["panel.tree"] = "Files & collections",
-		["panel.export"] = "Export",
-		["panel.settings"] = "About settings",
-		["panel.log"] = "Log sources",
-		["panel.treeHint"] = "Expand bundles and collections; click a collection to jump to its assets.",
-		["panel.exportHint"] = "Export writes every asset as a Unity project and applies all registered patches.",
-		["panel.settingsHint"] = "Changes are written to the settings file immediately; settings lock once files are loaded.",
-		["panel.logHint"] = "Diagnostics from import, processing, export and patches.",
+	/// <summary>取某语言的表；没缓存就加载并缓存。</summary>
+	private static Entry EntryOf(string code)
+	{
+		lock (LoadLock)
+		{
+			if (!Tables.TryGetValue(code, out Entry? entry))
+			{
+				entry = Load(code);
+				Tables[code] = entry;
+			}
+			return entry;
+		}
+	}
 
-		["side.assets"] = "Assets",
-		["side.bundles"] = "Bundles",
-		["side.collections"] = "Collection files",
-		["side.failedFiles"] = "Failed files",
-		["side.targetVersion"] = "Unity version",
-		["side.outputDir"] = "Output folder",
-		["side.settingsFile"] = "Settings file",
-		["side.loaded"] = "Imported",
-		["side.settingsLocked"] = "Locked · reset first",
-		["side.settingsEditable"] = "Editable",
-		["side.currentExportOptions"] = "Active export options",
-		["side.logSource"] = "Source",
-		["side.logSourceGeneral"] = "General",
-		["side.entriesBuffered"] = "Entries buffered",
-		["side.webview"] = "Renderer",
-		["side.matched"] = "Matching",
-		["side.sortBy"] = "Sort",
-		["side.importNote"] = "A whole game folder, or a single .assets / .bundle / .apk / .xapk file.",
-		["side.reimportHint"] = "Re-importing",
-		["side.replaceWarning"] = "Assets are already imported. Importing again clears the current index, so finish exporting first.",
+	private static Entry Load(string code)
+	{
+		Dictionary<string, string> strings = new(StringComparer.Ordinal);
+		Dictionary<string, string> directives = new(StringComparer.Ordinal);
+		string path = Path.Combine(ResolveLocalizationDirectory(), code + FileExtension);
+		if (!File.Exists(path))
+		{
+			return new Entry(strings, directives);
+		}
+		try
+		{
+			using FileStream stream = File.OpenRead(path);
+			Dictionary<string, string>? parsed = JsonSerializer.Deserialize<Dictionary<string, string>>(stream);
+			if (parsed is not null)
+			{
+				foreach (KeyValuePair<string, string> pair in parsed)
+				{
+					if (pair.Value is null)
+					{
+						continue;
+					}
+					// "@name" 之类的指令键是给程序看的，不进界面文案表。
+					if (pair.Key.StartsWith('@'))
+					{
+						directives[pair.Key] = pair.Value;
+					}
+					else
+					{
+						strings[pair.Key] = pair.Value;
+					}
+				}
+			}
+		}
+		catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+		{
+			// 用户手改文案改坏了不该让界面起不来：记一条日志，其余照常回退英文。
+			// 注意：文案是静态状态，这里绝不能调用 LocalizedText 自身（例如 Logger 的中文提示），
+			// 否则静态初始化时会重入，绕到 Logger 还没准备好的路径上。
+			Logger.Warning(LogCategory.General, $"Failed to load localization '{code}': {ex.Message}");
+		}
+		return new Entry(strings, directives);
+	}
 
-		["reset.title"] = "Reset and release assets",
-		["reset.confirm"] = "This detaches the imported game files, clears the asset index and forgets the export target. Settings become editable again. Continue?",
-		["reset.done"] = "Reset complete",
+	/// <summary>语言代码的显示名，例如 zh-Hant -> 繁體中文。</summary>
+	private static string DisplayName(string code)
+	{
+		try
+		{
+			return new CultureInfo(code).NativeName;
+		}
+		catch (CultureNotFoundException)
+		{
+			return code;
+		}
+	}
 
-		["detail.tab.preview"] = "Preview",
-		["detail.tab.info"] = "Properties",
-		["detail.tab.text"] = "Text",
-		["detail.tab.json"] = "JSON",
-		["detail.tab.yaml"] = "YAML",
-            ["detail.tab.fields"] = "Fields",
-            ["detail.fieldsUnavailable"] = "This asset has no decodable script fields.",
-		["detail.tab.tree"] = "Hierarchy",
-		["detail.treeUnavailable"] = "This asset has no component hierarchy (only GameObjects and components do).",
-		["detail.fieldsFilter"] = "Filter by field name or value…",
-		["detail.fieldsNoMatch"] = "No matching fields.",
-		["detail.treeJump"] = "Click to open this asset",
-		["export.health"] = "Check project",
-		["health.title"] = "Project health",
-		["health.close"] = "Collapse",
-		["health.running"] = "Checking…",
-		["health.scanned"] = "Scanned {count} assets",
-		["health.scripts"] = "scripts {resolved}/{total} resolved",
-            ["detail.fieldsCount"] = "{count} fields · {type}",
-            ["detail.fieldRefHint"] = "references pathId {id}",
-		["detail.downloadGlb"] = "Download GLB model",
-		["detail.downloadFont"] = "Download font file",
-		["detail.pngPreview"] = "PNG preview",
-		["theme.switch"] = "Switch theme",
-		["theme.mode.system"] = "Follow system",
-		["theme.mode.dark"] = "Dark",
-		["theme.mode.light"] = "Light",
-		["export.onlyTitle"] = "Export filter",
-		["export.onlyHint"] = "Leave empty to export everything. Click types below to add; separate with commas, * works. Dependencies are included.",
-		["export.onlyPlaceholder"] = "e.g. Sprite,Texture2D or Sprite*",
-		["export.onlyClear"] = "Clear",
-		["export.onlyStrict"] = "Keep only matched types, without dependencies (references break; good for a quick look)",
-		["browse.viewList"] = "List view",
-		["browse.viewGrid"] = "Grid view (thumbnails)",
-		["browse.gridSize"] = "Thumbnail size",
-		["browse.gridSize.s"] = "Small",
-		["browse.gridSize.m"] = "Medium",
-		["browse.gridSize.l"] = "Large",
-		["browse.colResizeHint"] = "Drag to resize, double-click to reset",
-		["browse.colReset"] = "Column widths reset",
-		["batch.selectAllHint"] = "Select all loaded rows (Ctrl+A)",
-		["batch.multiSelectHint"] = "Ctrl+click to check, Shift+click for a range, Esc to clear",
-		["batch.selected"] = "{count} selected",
-		["batch.export"] = "Export selected",
-		["batch.clear"] = "Clear selection",
-		["batch.invert"] = "Invert",
-		["batch.invertHint"] = "Uncheck the checked ones and check the rest (loaded rows only)",
-		["batch.toggleHint"] = "Check / uncheck (no Ctrl needed)",
-		["batch.done"] = "Exported {ok} file(s) → {path}",
-		["batch.donePartial"] = "{ok} succeeded, {failed} failed (failed items stay selected for retry)",
-		["batch.subfolder"] = "Split into per-type subfolders",
-		["batch.subfolderHint"] = "Sprites go to Sprite\\, textures to Texture2D\\ — handy when the batch is handed to engineering",
-		["detail.modelUnavailable"] = "Cannot preview this model",
-		["detail.modelHint"] = "Drag to rotate, scroll to zoom",
-		["context.exportOne"] = "Export this file",
-		["context.exportOneHint"] = "Images as PNG, models as GLB, audio as-is",
-		["context.pickOutput"] = "Choose export folder",
-		["context.typeOutput"] = "Enter the full export folder path:",
-		["context.exporting"] = "Exporting {name}…",
-		["context.exported"] = "Exported → {path}",
-		["context.exportFailed"] = "Export failed",
-		["context.exportOriginal"] = "Export native size / format",
-		["context.exportOriginalHint"] = "No PNG conversion — keeps its own format",
-		["context.copyName"] = "Copy name",
-		["context.copyNameHint"] = "Copy to the clipboard instead of retyping it",
-		["context.copyProps"] = "Copy properties",
-		["context.copyPropsHint"] = "Copy the property table as “Name: Value” lines",
-		["context.copyPath"] = "Copy asset path",
-		["context.copyPathHint"] = "Collection path + pathId, to locate the same asset again",
-		["context.copySucceeded"] = "Copied",
-		["context.copyFailed"] = "Copy failed (the browser may block clipboard access)",
-		["context.exportSelected"] = "Export {count} checked item(s)…",
-		["context.exportSelectedHint"] = "This row is part of your multi-selection",
-		["context.exportPreview"] = "Export preview image…",
-		["context.exportPreviewHint"] = "Same image as the preview on the right",
-		["detail.prop.className"] = "Class",
-		["detail.prop.collection"] = "Collection",
-		["detail.prop.collectionPath"] = "Collection path",
-		["detail.prop.originalPath"] = "Original path",
-		["detail.prop.originalName"] = "Original name",
-		["detail.prop.extension"] = "Extension",
-		["detail.prop.mainAsset"] = "Main asset",
-		["detail.prop.assetBundle"] = "AssetBundle",
-		["detail.prop.size"] = "Dimensions",
-
-		["export.title"] = "Export Unity project",
-		["export.title.raw"] = "Export raw asset files",
-		["export.lead.raw"] = "Write plain image / model / audio / text files grouped by type — no Unity project.",
-		["export.lead"] = "Write the imported assets as a project folder Unity can open directly.",
-		["export.pathPlaceholder"] = "Output directory, e.g. D:\\Exports\\MyGame",
-		["export.pickDir"] = "Choose folder…",
-		["export.subfolder"] = "Create a timestamped subfolder",
-		["export.modeTitle"] = "What to export",
-		["export.modeHint"] = "“Raw asset files” produces plain png / glb / wav / txt files with no Unity project.",
-		["export.mode.project"] = "Unity project",
-		["export.mode.project.desc"] = "Assets / ProjectSettings / Packages — open it in Unity and keep working",
-		["export.mode.raw"] = "Raw asset files",
-		["export.mode.raw.desc"] = "Only png / glb / wav / txt etc., grouped by type, no project scaffolding",
-		["export.start"] = "Start export",
-		["export.openOutput"] = "Open output folder",
-		["export.preparing"] = "Preparing…",
-		["export.needLoad"] = "Import game files first.",
-		["export.needPath"] = "Choose an output directory first.",
-		["export.done"] = "Export complete",
-		["export.failed"] = "Export failed",
-		["export.completed"] = "Done: ",
-		["import.done"] = "Import complete",
-		["import.failed"] = "Import failed",
-
-		["preset.title"] = "Export by role",
-		["preset.hint"] = "Click a preset to fill the export filter below. It stays editable.",
-		["preset.art.image"] = "Images only",
-		["preset.art.image.desc"] = "Sprites and Texture2D — UI, reference art, source material",
-		["preset.art.model"] = "Models & materials",
-		["preset.art.model.desc"] = "Mesh and Material; referenced textures and shaders come along",
-		["preset.art.animation"] = "Animation only",
-		["preset.art.animation.desc"] = "AnimationClip and AnimatorController, to study motion and timing",
-		["preset.plan.text"] = "Text & config tables",
-		["preset.plan.text.desc"] = "Every TextAsset (.json / .csv / .txt / .xml…), readable without Unity",
-		["preset.filled"] = "Filter set to: {only}",
-		["preset.missing"] = "This game has no {only} assets.",
-		["preset.estimated"] = "~{count} files",
-
-		["search.text.button"] = "Search contents",
-		["search.text.placeholder"] = "Search inside config tables and text, e.g. an item ID or a line",
-		["search.text.hint"] = "Searches text assets (TextAsset) only. Separate terms with spaces; all must match.",
-		["search.text.run"] = "Search",
-		["search.text.searching"] = "Scanning text assets…",
-		["search.text.empty"] = "Type a keyword and press Enter.",
-		["search.text.noResult"] = "No text asset contains these keywords.",
-		["search.text.summary"] = "Scanned {scanned} text assets · {matched} matched · {total} hits",
-		["search.text.truncated"] = " (limit reached, {skipped} assets not scanned)",
-		["search.text.line"] = "line {line}",
-		["search.text.open"] = "Open in the Text tab",
-		["search.text.view"] = "View whole file",
-		["search.text.viewHint"] = "Open the whole text with keywords highlighted",
-		["search.text.viewLoading"] = "Loading the whole file…",
-		["textViewer.copy"] = "Copy all",
-		["textViewer.hits"] = "{count} hits",
-		["textViewer.lines"] = "{count} lines",
-
-		["batch.eta"] = "~{time}",
-		["batch.etaInstant"] = "under a second",
-		["batch.etaHint"] = "Estimated from the first few items",
-		["batch.openAfter"] = "Open the folder afterwards",
-		["batch.keepFolder"] = "Remember this folder for next time",
-
-		["settings.locked"] = "Settings are locked after importing. Reset first to change them.",
-		["settings.group.import"] = "Import",
-		["settings.group.processing"] = "Processing",
-		["settings.group.export"] = "Export",
-		["settings.group.experimental"] = "Experimental",
-
-		["setting.Import.ScriptContentLevel"] = "Script content level",
-		["setting.Import.StreamingAssetsMode"] = "StreamingAssets mode",
-		["setting.Import.DefaultVersion"] = "Default Unity version",
-		["setting.Import.TargetVersion"] = "Target Unity version",
-		["setting.Processing.EnablePrefabOutlining"] = "Prefab outlining",
-		["setting.Processing.EnableStaticMeshSeparation"] = "Static mesh separation",
-		["setting.Processing.EnableAssetDeduplication"] = "Asset deduplication",
-		["setting.Processing.RemoveNullableAttributes"] = "Remove nullable attributes",
-		["setting.Processing.PublicizeAssemblies"] = "Publicize assemblies",
-		["setting.Processing.BundledAssetsExportMode"] = "Bundled assets export",
-		["setting.Export.AudioExportFormat"] = "Audio format",
-		["setting.Export.ImageExportFormat"] = "Image format",
-		["setting.Export.LightmapTextureExportFormat"] = "Lightmap format",
-		["setting.Export.ScriptExportMode"] = "Script export mode",
-		["setting.Export.ScriptLanguageVersion"] = "C# language version",
-		["setting.Export.ScriptTypesFullyQualified"] = "Fully qualified type names",
-		["setting.Export.ShaderExportMode"] = "Shader export mode",
-		["setting.Export.SpriteExportMode"] = "Sprite export mode",
-		["setting.Export.TextExportMode"] = "Text export mode",
-		["setting.Export.TerrainExportMode"] = "Terrain export mode",
-		["setting.Export.ExportUnreadableAssets"] = "Export unreadable assets",
-		["setting.Export.PreferOriginalTextureExtension"] = "Prefer original texture extension",
-		["setting.Export.SaveSettingsToDisk"] = "Save settings to disk",
-
-		["setting.Import.DefaultVersion.desc"] = "Unity version used when the version is missing from game files.",
-		["setting.Import.TargetVersion.desc"] = "Target Unity version to convert all assets to. Experimental.",
-		["setting.Processing.EnablePrefabOutlining.desc"] = "Expand prefab hierarchies into separate assets. Easier to read, more files.",
-		["setting.Processing.EnableStaticMeshSeparation.desc"] = "Split combined static meshes back into their originals.",
-		["setting.Processing.EnableAssetDeduplication.desc"] = "Export byte-identical assets only once and rewrite the rest as references to that copy (GUID and fileID stay consistent, so no Missing references). Applies to pure-data types such as textures, meshes, audio, shaders and materials, and only when each asset owns its own export collection. Experimental.",
-		["setting.Processing.RemoveNullableAttributes.desc"] = "Strip nullable reference annotations when exporting scripts.",
-		["setting.Processing.PublicizeAssemblies.desc"] = "Turn internal members of assemblies into public.",
-		["setting.Export.ScriptTypesFullyQualified.desc"] = "Use fully qualified type names in decompiled scripts.",
-		["setting.Export.ExportUnreadableAssets.desc"] = "Also export assets that cannot be fully parsed (may produce incomplete files).",
-		["setting.Export.PreferOriginalTextureExtension.desc"] = "Use the texture's original extension (e.g. .png) when available instead of the selected format.",
-		["setting.Export.SaveSettingsToDisk.desc"] = "Write the current settings to AssetRipper.Settings.json next to the executable.",
-
-		["opt.ShaderExportMode.Dummy"] = "Dummy Shader",
-		["opt.ShaderExportMode.Yaml"] = "Yaml Asset",
-		["opt.ShaderExportMode.Decompile"] = "Decompilation",
-		["opt.SpriteExportMode.Yaml"] = "Yaml",
-		["opt.SpriteExportMode.Native"] = "Unity",
-		["opt.SpriteExportMode.Texture2D"] = "Texture",
-		["opt.AudioExportFormat.Yaml"] = "Yaml",
-		["opt.AudioExportFormat.Native"] = "Raw",
-		["opt.AudioExportFormat.PreferWav"] = "Convert to WAV",
-		["opt.AudioExportFormat.Default"] = "Default",
-		["opt.TextExportMode.Bytes"] = "Bytes",
-		["opt.TextExportMode.Txt"] = "Plain Text",
-		["opt.TextExportMode.Parse"] = "Parse",
-		["opt.ScriptExportMode.Decompiled"] = "Decompilation",
-		["opt.ScriptExportMode.Hybrid"] = "Hybrid",
-		["opt.ScriptExportMode.DllExportWithRenaming"] = "Dll Export With Renaming",
-		["opt.ScriptExportMode.DllExportWithoutRenaming"] = "Dll Export Without Renaming",
-		["opt.ScriptContentLevel.Level0"] = "Level 0",
-		["opt.ScriptContentLevel.Level1"] = "Level 1",
-		["opt.ScriptContentLevel.Level2"] = "Level 2",
-		["opt.ScriptContentLevel.Level3"] = "Level 3",
-		["opt.BundledAssetsExportMode.GroupByAssetType"] = "Group By Asset Type",
-		["opt.BundledAssetsExportMode.GroupByBundleName"] = "Group By Bundle Name",
-		["opt.BundledAssetsExportMode.DirectExport"] = "Direct Export",
-		["opt.StreamingAssetsMode.Ignore"] = "Ignore",
-		["opt.StreamingAssetsMode.Extract"] = "Extract",
-
-		["desc.ShaderExportMode.Dummy"] = "Export the shader as a dummy shader. It preserves data like properties and fallback, but uses general, opaque shader code.",
-		["desc.ShaderExportMode.Yaml"] = "Export the shader as a yaml asset. Experimental and only usable for viewing in the editor. The editor can randomly corrupt these files.",
-		["desc.ShaderExportMode.Decompile"] = "Export as decompiled ShaderLab. This build fully decompiles via ShaderRipper (upstream removed the feature).",
-		["desc.SpriteExportMode.Yaml"] = "Export as yaml assets viewable in the editor. The only mode that precisely recovers all sprite metadata. Sprite-atlas sprites are split into standalone textures by RipPatch, so they never end up as invisible .asset files.",
-		["desc.SpriteExportMode.Native"] = "Export in Unity's native sprite format (mesh and outline written into the .meta). Not viewable outside Unity.",
-		["desc.SpriteExportMode.Texture2D"] = "Export as an image of the sprite sheet. Viewable outside Unity, but slower to export.",
-		["desc.AudioExportFormat.Default"] = "Export as the content type embedded inside the FSB. Most audio is WAV, some OGG.",
-		["desc.AudioExportFormat.Yaml"] = "Export as a yaml asset and resS file. A safe option and the backup when things go wrong.",
-		["desc.AudioExportFormat.Native"] = "Raw FSB audio. Cannot be imported into Unity, so only for advanced users.",
-		["desc.AudioExportFormat.PreferWav"] = "Convert all audio files to WAV. Not recommended for Unity import — recompression may lose quality.",
-		["desc.TextExportMode.Bytes"] = "Export the raw data of the text asset as a .bytes file.",
-		["desc.TextExportMode.Txt"] = "Export as a plain text file (.txt).",
-		["desc.TextExportMode.Parse"] = "Export as plain text but guess the correct extension (e.g. .json).",
-		["desc.ScriptExportMode.Decompiled"] = "Use the ILSpy decompiler to generate C# scripts. Reliable but time-consuming, with many compile errors.",
-		["desc.ScriptExportMode.Hybrid"] = "Special assemblies like Assembly-CSharp are decompiled; others are exported as compiled DLLs.",
-		["desc.ScriptExportMode.DllExportWithRenaming"] = "Not implemented yet.",
-		["desc.ScriptExportMode.DllExportWithoutRenaming"] = "Assemblies are exported as compiled DLLs. Unity will likely overwrite special assemblies like Assembly-CSharp.",
-		["desc.ScriptContentLevel.Level0"] = "Scripts are not exported.",
-		["desc.ScriptContentLevel.Level1"] = "Method bodies are stripped from the decompiled export.",
-		["desc.ScriptContentLevel.Level2"] = "Default. Full methods for Mono games, dummy methods for IL2Cpp games.",
-		["desc.ScriptContentLevel.Level3"] = "IL2Cpp methods are safely recovered where possible.",
-		["desc.BundledAssetsExportMode.GroupByAssetType"] = "Bundled assets are treated the same as assets from other files.",
-		["desc.BundledAssetsExportMode.GroupByBundleName"] = "Bundled assets are grouped by their asset bundle name.",
-		["desc.BundledAssetsExportMode.DirectExport"] = "Bundled assets are exported without grouping.",
-		["desc.StreamingAssetsMode.Ignore"] = "Skip the StreamingAssets directory. Some games fail to export, but it is faster and smaller.",
-		["desc.StreamingAssetsMode.Extract"] = "Extract the StreamingAssets directory as-is.",
-		["desc.Export.ImageExportFormat"] = "This affects all exported images.",
-		["desc.Export.LightmapTextureExportFormat"] = "This affects all exported lightmap textures.",
-		["desc.Export.ScriptLanguageVersion"] = "The C# language version used when decompiling scripts.",
-
-		["log.filter"] = "Filter log…",
-		["log.autoscroll"] = "Auto-scroll",
-		["log.clear"] = "Clear view",
-		["log.empty"] = "No log yet. Import or export to see live output.",
-
-		["dialog.pickGameFolder"] = "Choose game folder",
-		["dialog.pickGameFile"] = "Choose game file",
-		["dialog.pickOutput"] = "Choose output folder",
-		["dialog.allFiles"] = "All files (*.*)",
-		["dialog.pathPlaceholder"] = "Enter a path",
-		["dialog.pathRequired"] = "Path cannot be empty.",
-	};
+	/// <summary>一份语言文件的解析结果：文案 + 给程序用的指令键。</summary>
+	private sealed record Entry(Dictionary<string, string> Strings, Dictionary<string, string> Directives);
 }

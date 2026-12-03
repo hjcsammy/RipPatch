@@ -106,12 +106,6 @@ export function setThemeMode(mode) {
     apply(mode);
 }
 
-/** 按 system / dark / light 循环切换（标题栏那个按钮用）。 */
-export function cycleThemeMode() {
-    const index = THEMES.indexOf(currentMode);
-    setThemeMode(THEMES[(index + 1) % THEMES.length]);
-}
-
 /** 订阅主题变化，返回取消订阅函数。 */
 export function onThemeChange(listener) {
     listeners.add(listener);

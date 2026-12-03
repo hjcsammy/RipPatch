@@ -104,6 +104,15 @@
                 <Content Include="WebUi\wwwroot\**\*" TargetPath="wwwroot\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
             </ItemGroup>
 
+            <!-- 界面文案：每种语言一个 JSON，运行时读取（不是编译进代码里面）。
+                 必须进输出目录，否则 exe 只能回退英文。
+                 只用文件名做 TargetPath（不带 RecursiveDir），文件才会落在 LocalizedText
+                 期望的 exe\Localizations\ 下；子目录里的 json 不随包分发。 -->
+            <ItemGroup>
+                <None Remove="Localizations\**" />
+                <Content Include="Localizations\*.json" TargetPath="Localizations\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+            </ItemGroup>
+
             <!-- 许可证必须随二进制一起分发：GPL-3.0 §6 要求附带许可证副本，
                  Apache-2.0 §4(a) 要求附带其副本与 NOTICE。
                  ShaderRipper 是 Apache-2.0 且带 GPL 链接例外，两个文件都要。

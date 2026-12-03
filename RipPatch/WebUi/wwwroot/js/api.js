@@ -120,6 +120,18 @@ export const api = {
     exportProject: (outputPath, createSubfolder, only, strict, rawContent) =>
         request('/api/export', json({ outputPath, createSubfolder, only: only || null, strict: strict ?? false, rawContent: rawContent ?? false })),
     reset: () => request('/api/reset', { method: 'POST' }),
+
+    /**
+     * 在资源管理器里打开一个目录（服务端执行）。
+     *
+     * 为什么不用窗口 IPC：Photino 的 SendWebMessage 在部分 WebView2 上会走到页面的
+     * 「调试接收端」，回执不触发 window message；按钮表现为点了没反应、也没有日志。
+     * HTTP 这条路一定拿得到结果，失败原因能直接显示出来。
+     *
+     * @returns {Promise<{opened: boolean, path: string|null, error: string|null}>}
+     */
+    openFolder: (path) => request('/api/shell/open-folder', json({ path })),
+
     operation: () => request('/api/operation'),
 
     log: (since) =>

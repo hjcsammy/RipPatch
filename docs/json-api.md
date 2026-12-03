@@ -97,10 +97,17 @@ language switcher:
 ```json
 {
   "language": "zh-Hans",
-  "languages": [ { "code": "zh-Hans", "name": "中文" }, { "code": "en", "name": "English" } ],
+  "languages": [ { "code": "en", "name": "English", "short": "EN" }, { "code": "zh-Hans", "name": "简体中文", "short": "中文" } ],
   "strings": { "nav.import": "导入", "nav.export": "导出" }
 }
 ```
+
+The available languages are whatever `*.json` files sit in `Localizations/` next to
+the executable. The file name is the language code (`en.json`, `zh-Hans.json`,
+`zh_Hant.json`…), `code` is that name, and `name` / `short` come from the optional
+`"@name"` / `"@short"` entries inside the file. Dropping in a new file adds a
+language with no code change; the `LocalizationTests` suite verifies that every
+language has the same keys and the same `{placeholder}`s as `en.json`.
 
 ### Assets
 
@@ -325,6 +332,24 @@ Titles and descriptions live in the UI string table (`preset.<id>` /
 | `POST` | `/api/export` | Start exporting |
 | `POST` | `/api/reset` | Drop the loaded game |
 | `GET` | `/api/operation` | Current or last operation |
+| `POST` | `/api/shell/open-folder` | Open a directory in the OS file manager |
+
+`POST /api/shell/open-folder`
+
+Opens `path` (falls back to the nearest existing parent when the directory has
+not been created yet). The UI uses this instead of the Photino window IPC,
+because `SendWebMessage` silently drops on some WebView2 builds — which made
+the old "open output folder" button do nothing and log nothing.
+
+```json
+{ "path": "D:\\Exports\\MyGame" }
+```
+
+```json
+{ "opened": true, "path": "D:\\Exports\\MyGame", "error": null }
+```
+
+On failure `opened` is `false` and `error` carries the reason to show the user.
 
 `POST /api/load`
 

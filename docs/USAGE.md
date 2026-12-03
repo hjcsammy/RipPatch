@@ -238,7 +238,26 @@ MyGame\
 
 ### 语言
 
-点标题栏的「中文 / English」切换，选择同样会记住。
+点标题栏的「中文 / EN」切换，选择同样会记住。
+
+界面文案不在代码里，而是每种语言一个文件：
+
+```
+RipPatch\Localizations\en.json        英文（回退语言，key 以它为准）
+RipPatch\Localizations\zh-Hans.json   简体中文
+```
+
+exe 旁边会有一份 `Localizations\`，**改完 JSON 重启程序即生效**，不用重新编译。
+新增一种语言就是再放一个 `ja.json` 进去：文件名就是语言代码，文件里的
+`"@name"` / `"@short"` 决定切换器上显示的名称。漏翻的 key 会回退英文，所以半成品翻译也能先放进去。
+
+提交前跑一下文案检查（`tools\arp.ps1 test` 也会跑到）：
+
+```powershell
+dotnet test RipPatch.Tests --filter LocalizationTests
+```
+
+它会检查各语言是否缺 key、`{count}` 这类占位符是否与英文一致（写成 `{cout}` 时前端替换不出数字，肉眼几乎看不出来）。
 
 ### 浏览器模式
 

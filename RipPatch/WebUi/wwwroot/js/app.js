@@ -1,10 +1,10 @@
 // 界面主逻辑：视图切换、资源列表、详情预览、导出进度、设置与日志。
 // 纯 ES module，无框架 —— 桌面壳里没必要时引入 React 这种体量的运行时。
 
-import { api, shell, isNativeShell } from './api.js';
+import { api, isNativeShell } from './api.js';
 import { i18n } from './i18n.js';
 import { renderModel } from './model-viewer.js';
-import { initTheme, cycleThemeMode, onThemeChange, getThemeMode } from './theme.js';
+import { initTheme, setThemeMode, onThemeChange, getThemeMode, THEMES } from './theme.js';
 import { applyPreset, renderPresets, syncChipsHighlight, parseOnlyTokens } from './presets.js';
 import { openContentSearch, closeContentSearch, runContentSearch, isContentSearchOpen, rerenderContentSearch, closeTextViewer, copyViewerText } from './content-search.js';
 
@@ -1217,8 +1217,9 @@ async function exportSelectedAssets() {
     if (failures.length === 0) {
         toast(t('batch.done', null, { ok, path: outputPath }), 'ok');
         clearMultiSelect();
-        if (state.batchOpenAfter && isNativeShell()) {
-            shell.revealInExplorer(outputPath).catch(() => { /* 打不开不影响导出结果 */ });
+        // 走服务端 HTTP：窗口 IPC 在某些 WebView2 上静默失联（见 api.openFolder）。
+        if (state.batchOpenAfter) {
+            api.openFolder(outputPath).catch(() => { /* 打不开不影响导出结果 */ });
         }
     } else {
         // 只要有一项失败就如实报出来，不假装成功。
@@ -1395,8 +1396,8 @@ function syncOnlyChips() {
 // ---------------------------------------------------------------- 主题
 
 /**
- * 更新标题栏的主题按钮：图标反映当前模式，tooltip 说明点一下会切到什么。
- * 三个模式：跟随系统 → 深色 → 浅色 → 跟随系统…
+ * 更新标题栏的主题按钮：图标反映当前模式，tooltip 说明点一下会弹出选项。
+ * 三个模式：跟随系统 / 深色 / 浅色，菜单里当前项打勾。
  */
 function updateThemeButton() {
     const button = $('btn-theme');
@@ -1407,8 +1408,8 @@ function updateThemeButton() {
     button.dataset.mode = mode;
 
     // 图标由 CSS 按 data-mode 显示对应的那一个，避免每次重建 DOM。
-    button.title = t(`theme.mode.${mode}`) + ' — ' + t('theme.switch');
-    button.setAttribute('aria-label', button.title);
+    button.title = t('theme.switch');
+    button.setAttribute('aria-label', `${t('theme.switch')} — ${t(`theme.mode.${mode}`)}`);
 }
 
 // ---------------------------------------------------------------- 详情面板
@@ -2074,6 +2075,108 @@ function openRowContextMenu(clientX, clientY, row) {
     contextMenuElement = menu;
 }
 
+// ---------------------------------------------------------------- 弹出菜单
+// 右键菜单的样式头在下面「右键菜单」一节；标题栏的主题 / 语言按钮也复用这套样式。
+
+/** 弹出菜单那套样式（勾号）只注入一次的标记 id。 */
+const POPUP_MARK_STYLE_ID = 'popup-mark-style';
+
+/**
+ * 弹出一个「贴着按钮的菜单」，标题栏的主题 / 语言按钮都用它。
+ *
+ * <para>复用右键菜单的样式（.context-menu），因为标题栏按钮的菜单和右键菜单
+ * 本来就该长得一样；区别只有两点：贴着按钮定位（而不是鼠标），以及带一项
+ * 单选标记（✓）。Windows 的字体列表里通常没有 U+2713，所以勾号改用 CSS 画。</para>
+ *
+ * <para><b>为什么必须传触发事件并在这里 stopPropagation。</b>「点别处关菜单」的
+ * 监听挂在 document 上，而按钮的 click 会冒泡到 document：打开菜单的同一秒，
+ * 那个监听会看到「目标不在菜单里」、把刚开的菜单关掉，表现出来就是按钮点了没反应。
+ * 在打开菜单这一层统一拦掉冒泡，调用方（以及以后新加的按钮）就不会再踩。</para>
+ *
+ * @param {MouseEvent} trigger 打开菜单的那次点击，用来拦掉它继续冒泡。
+ * @param {HTMLElement} anchor 贴哪个按钮。
+ * @param {{label: string, hint?: string, selected?: boolean, onSelect: () => void}[]} items
+ */
+function openPopupMenu(trigger, anchor, items) {
+    // stopPropagation 只影响这一次点击；不拦的话 document 上的关闭监听立刻生效。
+    trigger?.stopPropagation();
+    closeContextMenu();
+    ensurePopupMarkStyle();
+
+    const menu = document.createElement('div');
+    menu.className = 'context-menu popup-menu';
+    menu.setAttribute('role', 'menu');
+
+    for (const entry of items) {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'context-menu__item popup-menu__item';
+        item.setAttribute('role', 'menuitem');
+        if (entry.selected) {
+            item.classList.add('is-selected');
+        }
+
+        const label = document.createElement('span');
+        label.className = 'context-menu__label';
+        label.textContent = entry.label;
+
+        const hint = document.createElement('span');
+        hint.className = 'context-menu__hint';
+        hint.textContent = entry.hint ?? '';
+
+        item.append(label, hint);
+        item.addEventListener('click', () => {
+            closeContextMenu();
+            entry.onSelect?.();
+        });
+        menu.append(item);
+    }
+
+    document.body.append(menu);
+
+    // 贴着按钮：右对齐按钮的右边、顶部挂在按钮下方；超出视口就往回收。
+    const anchorRect = anchor.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    const gap = 6;
+    let left = anchorRect.right - menuRect.width;
+    let top = anchorRect.bottom + gap;
+    if (top + menuRect.height > window.innerHeight - 8) {
+        top = Math.max(8, anchorRect.top - menuRect.height - gap);
+    }
+    menu.style.left = `${Math.max(8, Math.min(left, window.innerWidth - menuRect.width - 8))}px`;
+    menu.style.top = `${top}px`;
+
+    contextMenuElement = menu;
+}
+
+/**
+ * 选中项前面的勾号用 CSS 画（两条边 + 旋转 45°）：Windows 字体里通常没有 U+2713，
+ * 直接写字符会变成方块或空白。样式只注入一次。
+ */
+function ensurePopupMarkStyle() {
+    if (document.getElementById(POPUP_MARK_STYLE_ID)) {
+        return;
+    }
+    const style = document.createElement('style');
+    style.id = POPUP_MARK_STYLE_ID;
+    style.textContent = `
+.popup-menu__item { position: relative; padding-left: 24px; }
+.popup-menu__item.is-selected .context-menu__label { font-weight: 600; }
+/* 勾号用 CSS 画：Windows 字体里通常没有 U+2713。 */
+.popup-menu__item.is-selected::before {
+    content: "";
+    position: absolute;
+    left: 8px;
+    top: 10px;
+    width: 4px;
+    height: 8px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+}`;
+    document.head.append(style);
+}
+
 /** 复制文本到剪贴板。Photino 里 navigator.clipboard 可能不可用，退回 textarea + execCommand。 */
 async function copyText(text, quiet = false) {
     const value = String(text ?? '');
@@ -2170,14 +2273,9 @@ async function exportSingleAsset(row, options) {
     try {
         const result = await api.exportSingle(row.collectionPath, row.pathId, outputPath, options);
         toast(t('context.exported', { path: result.filePath }), 'ok');
-        // 桌面窗口里顺手在资源管理器里选中那个文件，省得用户自己去找。
-        if (isNativeShell()) {
-            try {
-                await shell.revealInExplorer(result.filePath);
-            } catch {
-                // 打不开不影响导出结果，忽略即可。
-            }
-        }
+        // 顺手在资源管理器里打开所在目录，省得用户自己去找。
+        // 走服务端 HTTP 而不是窗口 IPC：IPC 在某些 WebView2 上会静默失联（见 api.openFolder）。
+        api.openFolder(outputPath).catch(() => { /* 打不开不影响导出结果 */ });
     } catch (error) {
         toast(`${t('context.exportFailed')}：${error.message}`, 'error');
     }
@@ -3282,20 +3380,28 @@ function debounce(fn, delay) {
     };
 }
 
-// ---------------------------------------------------------------- 语言切换
+// ---------------------------------------------------------------- 语言
 
-async function switchLanguage() {
-    // 语言列表由后端下发，别硬编码二态：以后加语言不用改前端。
-    const languages = state.languages?.length
-        ? state.languages
-        : [{ code: 'zh-Hans', name: '简体中文' }, { code: 'en', name: 'English' }];
-    const index = languages.findIndex((item) => item.code === i18n.language);
-    const next = languages[(index + 1) % languages.length].code;
-    if (next === i18n.language) {
+/** 后端下发的语言列表；还没拉到就先给两种，避免首屏按钮空着。 */
+const FALLBACK_LANGUAGES = [
+    { code: 'en', name: 'English', short: 'EN' },
+    { code: 'zh-Hans', name: '简体中文', short: '中文' },
+];
+
+function availableLanguages() {
+    return state.languages?.length ? state.languages : FALLBACK_LANGUAGES;
+}
+
+/**
+ * 点选一个语言。列表来自后端（Localizations\*.json 的文件名），
+ * 加一种语言只是多一个 json，这里不用改。
+ */
+async function selectLanguage(code) {
+    if (!code || code === i18n.language) {
         return;
     }
     try {
-        const payload = await api.setLanguage(next);
+        const payload = await api.setLanguage(code);
         if (payload?.languages) {
             state.languages = payload.languages;
         }
@@ -3310,15 +3416,57 @@ async function switchLanguage() {
 
 function updateLanguageButton() {
     const button = $('lang-switch');
-    const languages = state.languages?.length
-        ? state.languages
-        : [{ code: 'zh-Hans', name: '简体中文' }, { code: 'en', name: 'English' }];
-    const current = languages.find((item) => item.code === i18n.language);
-    // 下一次点击会切到哪个语言
-    const index = languages.findIndex((item) => item.code === i18n.language);
-    const next = languages[(index + 1) % languages.length];
-    button.textContent = current ? current.code === 'en' ? 'EN' : '中文' : i18n.language;
-    button.title = next ? next.name : '';
+    const current = availableLanguages().find((item) => item.code === i18n.language);
+    // 按钮上放当前语言的短名。短名由后端从语言文件里取（en -> EN、zh-Hans -> 中文），
+    // 认不出来才退回语言代码，避免多一种语言就要在这里加一条 if。
+    button.textContent = current?.short ?? i18n.language;
+    // 悬停提示写清楚点一下会弹出什么，而不是「点一下切到某种语言」。
+    button.title = t('lang.menu');
+}
+
+/** 标题栏的语言按钮：弹出语言列表，勾选当前语言。 */
+function openLanguageMenu(trigger) {
+    const items = availableLanguages().map((language) => ({
+        label: language.name,
+        hint: language.code === i18n.language ? t('lang.current.desc') : '',
+        selected: language.code === i18n.language,
+        onSelect: () => selectLanguage(language.code),
+    }));
+    openPopupMenu(trigger, trigger.currentTarget, items);
+}
+
+// ---------------------------------------------------------------- 打开输出目录
+
+/**
+ * 「打开输出目录」：确定目标 → 交给后端在资源管理器里打开 → 失败也要说清楚。
+ *
+ * 目标依次取：本次导出的实际输出目录 → 输入框里填的目录 → 后端记住的最近一次导出目录。
+ * 这三个都不能只存在前端内存里——之前只认 state.outputPath，界面刷新或状态重建后
+ * 它变成空值，按钮就静默无操作了（没有 toast、没有日志，看起来像失灵）。
+ */
+async function openOutputFolder() {
+    const target = state.outputPath
+        || $('export-path')?.value?.trim()
+        || state.status?.lastExportPath;
+    if (!target) {
+        toast(t('export.needPath'), 'error');
+        return;
+    }
+
+    try {
+        const result = await api.openFolder(target);
+        if (result?.opened) {
+            // 目标目录还没创建、后端上溯到父目录时，说明一句，免得用户找不到。
+            if (result.path && result.path !== target) {
+                toast(result.path, 'info');
+            }
+            return;
+        }
+        // 失败一定显示原因：之前这里静默失败，是「点了没反应」的直接原因。
+        toast(result?.error || t('common.failed'), 'error', 8000);
+    } catch (error) {
+        toast(`${t('common.failed')}: ${error.message}`, 'error', 8000);
+    }
 }
 
 function rerenderAfterLanguageChange() {
@@ -3361,7 +3509,9 @@ function bind() {
         item.addEventListener('click', () => setView(item.dataset.nav));
     });
 
-    $('lang-switch').addEventListener('click', switchLanguage);
+    $('lang-switch').addEventListener('click', (event) => {
+        openLanguageMenu(event);
+    });
 
     $('btn-load-folder').addEventListener('click', chooseFolder);
     $('btn-load-file').addEventListener('click', chooseFile);
@@ -3483,10 +3633,16 @@ function bind() {
         }
     });
 
-    // 主题：深色 / 浅色 / 跟随系统，点击按钮循环切换。
+    // 主题：点按钮弹出三个选项（跟随系统 / 深色 / 浅色），当前项打勾。
     initTheme();
-    $('btn-theme')?.addEventListener('click', () => {
-        cycleThemeMode();
+    $('btn-theme')?.addEventListener('click', (event) => {
+        const items = THEMES.map((mode) => ({
+            label: t(`theme.mode.${mode}`),
+            hint: t(`theme.mode.${mode}.desc`),
+            selected: getThemeMode() === mode,
+            onSelect: () => setThemeMode(mode),
+        }));
+        openPopupMenu(event, event.currentTarget, items);
     });
     onThemeChange(() => updateThemeButton());
     updateThemeButton();
@@ -3539,21 +3695,7 @@ function bind() {
     });
         bindDetailGutter();
         $('btn-reset').addEventListener('click', doReset);
-    $('btn-open-output').addEventListener('click', () => {
-        // 依次尝试：本次导出的实际输出目录 → 输入框里填的目录。
-        // 之前只看 state.outputPath，值没被设上时点了完全没反应。
-        const target = state.outputPath || $('export-path').value?.trim();
-        if (!target) {
-            toast(t('export.needPath'), 'error');
-            return;
-        }
-        if (!isNativeShell()) {
-            // 浏览器模式没有「打开资源管理器」的能力，至少把路径给用户复制。
-            toast(target, 'info');
-            return;
-        }
-        shell.revealInExplorer(target);
-    });
+    $('btn-open-output').addEventListener('click', openOutputFolder);
 
     $('log-filter').addEventListener('input', debounce(() => {
         state.logFilter = $('log-filter').value ?? '';

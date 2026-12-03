@@ -294,22 +294,14 @@ internal static class WebHost
 				break;
 
 			case "shell.openFolder":
-				// 目标目录不存在时逐级上溯到最近一个存在的目录再打开。
-				// 之前这里只在 Directory.Exists 成立时才动作，用户点「打开导出目录」
-				// 若路径还没创建（或 operation 回报的路径与实际输出目录不一致）就完全没有反应，
-				// 看起来像按钮失灵。
-				if (request.Args is { Length: > 0 } && !string.IsNullOrWhiteSpace(request.Args[0]))
+				// 打不开必须说清楚原因：这个按钮以前「点了没反应」而没有日志，
+				// 排查时只能靠猜（路径写错？被拦？Explorer 拒绝？）。
+				if (request.Args is not { Length: > 0 } || string.IsNullOrWhiteSpace(request.Args[0]))
 				{
-					string? existing = FindExistingDirectory(request.Args[0]);
-					if (existing is not null)
-					{
-						Process.Start(new ProcessStartInfo(existing) { UseShellExecute = true });
-					}
-					else
-					{
-						Logger.Warning($"Cannot open folder '{request.Args[0]}': no existing directory in its path");
-					}
+					Warn(LogCategory.General, "Open folder: no path given");
+					break;
 				}
+				OpenFolderInExplorer(request.Args[0]);
 				break;
 
 			case "shell.openUrl":
@@ -322,10 +314,70 @@ internal static class WebHost
 	}
 
 	/// <summary>
-	/// 从给定路径逐级上溯，返回第一个真实存在的目录。
+	/// 用资源管理器打开一个目录。
 	///
-	/// <para>「打开导出目录」的目标可能还没被创建（或者 operation 回报的路径与实际输出目录
-	/// 差了一层子目录）。这种情况下打开最近一个存在的父目录，比什么都不做更符合预期。</para>
+	/// <para><b>目标路径可能还没被创建</b>（或者 operation 回报的路径与实际输出目录差了一层），
+	/// 所以逐级上溯到最近一个存在的目录再打开，比什么都不做更符合预期。</para>
+	///
+	/// <para><b>Explorer 常返回非零退出码。</b><c>explorer.exe</c> 在“把请求转交给已运行的
+	/// 实例”后经常返回 1 这类非零码，而窗口其实已经开了。所以非零退出码只记一条 INFO，
+	/// 不能当成失败处理。真正打不开时（路径存在但被策略拦掉等）才会进 catch。</para>
+	/// </summary>
+	private static void OpenFolderInExplorer(string path)
+	{
+		string? existing = FindExistingDirectory(path);
+		if (existing is null)
+		{
+			Warn(LogCategory.General, $"Open folder '{path}': no existing directory in its path");
+			return;
+		}
+
+		// 直接用 explorer.exe 打开目录，而不是 Process.Start(directory)：
+		// 后者走 shell 关联，关联被改成别的程序（编辑器、压缩工具）时用户会觉得“没打开资源管理器”。
+		try
+		{
+			ProcessStartInfo info = new("explorer.exe") { UseShellExecute = true };
+			if (!string.Equals(existing, path, StringComparison.OrdinalIgnoreCase))
+			{
+				// 目标目录还没创建：打开存在的父目录时顺带选中它，用户一眼能看到上下文。
+				Warn(LogCategory.General, $"Open folder '{path}': not found, opening '{existing}' instead");
+				info.ArgumentList.Add($"/select,{existing}");
+			}
+			else
+			{
+				info.ArgumentList.Add(existing);
+			}
+
+			using Process? process = Process.Start(info);
+			if (process is null)
+			{
+				Warn(LogCategory.General, $"Open folder '{existing}': explorer.exe did not start");
+				return;
+			}
+			// 不读 ExitCode：Explorer 常驻，未退出时读它会抛 InvalidOperationException
+			// （同一个坑在 ApiEndpoints.OpenFolder 里踩过，界面会误报失败）。
+			Logger.Info(LogCategory.General, $"Open folder '{existing}' (pid {process.Id})");
+		}
+		catch (Exception ex)
+		{
+			Warn(LogCategory.General, $"Open folder '{existing}' failed: {ex.GetType().Name}: {ex.Message}");
+		}
+	}
+
+	/// <summary>
+	/// 记一条会同时出现在界面「日志」页里的警告。
+	///
+	/// <para>只调 <see cref="Logger"/> 的话，这些诊断会停在控制台/日志文件里；
+	/// 用户点按钮没反应时看不到任何提示。这里额外经 <see cref="LogService"/> 进界面日志。</para>
+	/// </summary>
+	private static void Warn(LogCategory category, string message)
+	{
+		Logger.Warning(category, message);
+		LogService.Instance.Log(LogType.Warning, category, message);
+	}
+
+	/// <summary>
+	/// 从给定路径逐级上溯，返回第一个真实存在的目录。
 	/// </summary>
 	private static string? FindExistingDirectory(string path)
 	{
@@ -349,7 +401,7 @@ internal static class WebHost
 		}
 		catch (Exception ex)
 		{
-			Logger.Warning(LogCategory.General, $"Cannot resolve directory '{path}': {ex.Message}");
+			Warn(LogCategory.General, $"Cannot resolve directory '{path}': {ex.Message}");
 		}
 		return null;
 	}

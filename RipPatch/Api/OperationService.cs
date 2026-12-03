@@ -45,6 +45,14 @@ internal sealed partial class OperationService : ILogger
 
 	public bool IsBusy => Current is { State: "running" };
 
+	/// <summary>
+	/// 最近一次导出实际写出的目录；从没导出过为 null。
+	///
+	/// <para>「打开输出目录」按钮的目标不能只存在前端内存里：界面刷新或状态重建后
+	/// 那个值就没了，按钮会变成静默无操作。这里留一份后端状态，随 /api/status 下发。</para>
+	/// </summary>
+	public string? LastExportPath { get; private set; }
+
 	/// <summary>启动导入。返回 false 表示已有任务在跑。</summary>
 	public bool StartLoad(string[] paths, out string? error)
 	{
@@ -310,6 +318,10 @@ internal sealed partial class OperationService : ILogger
 
 	private void SetFinished(string state, string? error, string? outputPath)
 	{
+		if (state == "done" && !string.IsNullOrWhiteSpace(outputPath))
+		{
+			LastExportPath = outputPath;
+		}
 		lock (_lock)
 		{
 			if (_current is not null)

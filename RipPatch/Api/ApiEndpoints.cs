@@ -3,6 +3,7 @@ using AssetRipper.Export.Configuration;
 using AssetRipper.GUI.Web;
 using AssetRipper.GUI.Web.Paths;
 using AssetRipper.IO.Files;
+using AssetRipper.Import.Logging;
 using AssetRipper.Processing;
 using AssetRipper.SourceGenerated.Classes.ClassID_189;
 using AssetRipper.SourceGenerated.Extensions;
@@ -11,6 +12,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
+using System.Diagnostics;
 
 namespace RipPatch.Api;
 
@@ -63,6 +65,13 @@ internal static class ApiEndpoints
 
 		// ---- 工程健康检查（导出前评估能不能用）----
 		api.MapGet("/health", GetHealth);
+
+		// ---- 打开目录（给「打开输出目录」按钮用）----
+		// 为什么走 HTTP 而不是窗口 IPC：Photino 的 SendWebMessage 在部分 WebView2 版本上
+		// 会走到 WebView2 的页面「调试接收端」，回执不触发 window message 事件；
+		// 表现就是按钮点了没反应、连日志都没有（IPC 根本没到原生侧）。HTTP 这条路
+		// 前端一定能拿到结果，失败原因也能直接显示在界面上。
+		api.MapPost("/shell/open-folder", OpenFolder);
 
 		// ---- 单资源导出（右键菜单 / 批量导出用）----
 		api.MapPost("/assets/export", ExportSingleAsset);
@@ -128,7 +137,8 @@ internal static class ApiEndpoints
 			Exporting: OperationService.Instance.IsBusy,
 			WebView2: HostEnvironment.WebView2Version,
 			Shell: HostEnvironment.ShellName,
-			SettingsPath: AppSettings.SettingsFilePath);
+			SettingsPath: AppSettings.SettingsFilePath,
+			LastExportPath: OperationService.Instance.LastExportPath);
 	}
 
 	/// <summary>
@@ -543,7 +553,7 @@ internal static class ApiEndpoints
 	{
 		UiTextDto dto = new(
 			Language: LocalizedText.CurrentLanguage,
-			Languages: LocalizedText.Languages.Select(l => new LanguageOptionDto(l.Code, l.Name)).ToList(),
+			Languages: LocalizedText.Languages.Select(l => new LanguageOptionDto(l.Code, l.Name, l.Short)).ToList(),
 			Strings: LocalizedText.Export());
 		return Results.Json(dto);
 	}
@@ -554,8 +564,96 @@ internal static class ApiEndpoints
 		SyncAssetRipperLanguage();
 		return Results.Json(new UiTextDto(
 			Language: LocalizedText.CurrentLanguage,
-			Languages: LocalizedText.Languages.Select(l => new LanguageOptionDto(l.Code, l.Name)).ToList(),
+			Languages: LocalizedText.Languages.Select(l => new LanguageOptionDto(l.Code, l.Name, l.Short)).ToList(),
 			Strings: LocalizedText.Export()));
+	}
+
+	/// <summary>
+	/// 在资源管理器里打开一个目录（「打开输出目录」按钮）。
+	///
+	/// <para><b>为什么不走窗口 IPC。</b>见注册处的注释：IPC 在某些 WebView2 上静默失联，
+	/// 按钮表现为「点了没反应且没有任何日志」。HTTP 一定会有结果，失败原因能回到界面。</para>
+	///
+	/// <para>目标目录可能还没被创建（或 operation 回报的路径差一层），所以逐级上溯到
+	/// 最近一个存在的目录，并用 <c>explorer.exe</c> 显式打开——路径里有空格或 "+"
+	/// （例如 <c>Clue + Chase_3.7.1</c>）时，shell 关联那条路不可靠。</para>
+	/// </summary>
+	private static IResult OpenFolder(OpenFolderRequest body)
+	{
+		string requested = body.Path?.Trim() ?? string.Empty;
+		if (requested.Length == 0)
+		{
+			string message = "Open folder: no path given";
+			Logger.Warning(LogCategory.General, message);
+			return Results.Json(new OpenFolderResultDto(false, null, message));
+		}
+
+		string? existing = FindExistingDirectory(requested);
+		if (existing is null)
+		{
+			string message = $"Open folder '{requested}': no existing directory in its path";
+			Logger.Warning(LogCategory.General, message);
+			return Results.Json(new OpenFolderResultDto(false, null, message));
+		}
+		if (!string.Equals(existing, requested, StringComparison.OrdinalIgnoreCase))
+		{
+			Logger.Warning(LogCategory.General, $"Open folder '{requested}': not found, opening '{existing}' instead");
+		}
+
+		try
+		{
+			// 非 Windows（或策略限制）时退回 shell 关联；失败会在 catch 里变成可见的错误。
+			ProcessStartInfo info = OperatingSystem.IsWindows()
+				? new ProcessStartInfo("explorer.exe", $"\"{existing}\"") { UseShellExecute = true }
+				: new ProcessStartInfo(existing) { UseShellExecute = true };
+			using Process? process = Process.Start(info);
+			if (process is null)
+			{
+				return Results.Json(new OpenFolderResultDto(false, existing, "explorer.exe did not start"));
+			}
+
+			// 绝不读 process.ExitCode：Explorer 是常驻进程，把请求转交给已运行的实例后
+			// 新起的那个可能长时间不退出，读 ExitCode 会抛
+			// InvalidOperationException("Process must exit before requested information can be determined")，
+			// 于是目录明明已经打开了、界面却弹一条红色失败提示。
+			// 这里只需要确认「进程起来了」——也就是窗口请求已发出。
+			Logger.Info(LogCategory.General, $"Open folder '{existing}' (pid {process.Id})");
+			return Results.Json(new OpenFolderResultDto(Opened: true, Path: existing, Error: null));
+		}
+		catch (Exception ex)
+		{
+			// 能走到这里才是真的失败（explorer.exe 缺失、被策略拦掉等）。
+			string message = $"Open folder '{existing}' failed: {ex.GetType().Name}: {ex.Message}";
+			Logger.Warning(LogCategory.General, message);
+			return Results.Json(new OpenFolderResultDto(false, existing, message));
+		}
+	}
+
+	/// <summary>从给定路径逐级上溯，返回第一个真实存在的目录。</summary>
+	private static string? FindExistingDirectory(string path)
+	{
+		try
+		{
+			string? current = Path.GetFullPath(path);
+			while (!string.IsNullOrEmpty(current))
+			{
+				if (Directory.Exists(current))
+				{
+					return current;
+				}
+				string? parent = Path.GetDirectoryName(current);
+				if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+				{
+					return null;
+				}
+				current = parent;
+			}
+		}
+		catch (Exception ex)
+		{
+			Logger.Warning(LogCategory.General, $"Cannot resolve directory '{path}': {ex.Message}");
+		}
+		return null;
 	}
 
 	/// <summary>

@@ -10,6 +10,10 @@ namespace RipPatch.Api;
 // 否则源生成器不产出元数据，接口运行时才会在序列化处炸。
 
 /// <summary>应用与运行环境信息。</summary>
+/// <param name="LastExportPath">
+/// 最近一次导出实际写出的目录（没导出过就是 null）。「打开输出目录」按钮在
+/// 前端内存里的路径丢失后（刷新、状态重建）仍能靠它找回目标。
+/// </param>
 public sealed record StatusDto(
 	string App,
 	string Version,
@@ -18,7 +22,8 @@ public sealed record StatusDto(
 	bool Exporting,
 	string? WebView2,
 	string? Shell,
-	string? SettingsPath);
+	string? SettingsPath,
+	string? LastExportPath);
 
 /// <summary>一次导入的顶层统计。</summary>
 public sealed record StatsDto(
@@ -154,7 +159,10 @@ public sealed record UiTextDto(
 	IReadOnlyList<LanguageOptionDto> Languages,
 	Dictionary<string, string> Strings);
 
-public sealed record LanguageOptionDto(string Code, string Name);
+/// <param name="Code">IANA 语言代码，等于语言文件名（zh-Hans / en / ja…）。</param>
+/// <param name="Name">完整显示名，用于 tooltip。</param>
+/// <param name="Short">按钮上的短名（EN / 中文）。取自语言文件的 <c>@short</c>，缺省用代码。</param>
+public sealed record LanguageOptionDto(string Code, string Name, string Short);
 
 /// <summary>一条日志。</summary>
 public sealed record LogEntryDto(long Seq, string Time, string Level, string Category, string Message);
@@ -187,6 +195,18 @@ public sealed record DialogResultDto(
 	bool Unsupported,
 	bool Canceled,
 	IReadOnlyList<string> Paths);
+
+/// <summary>「打开目录」请求。Path 可以是还不存在的目录，后端会上溯到最近存在的父目录。</summary>
+public sealed record OpenFolderRequest(string? Path);
+
+/// <summary>
+/// 「打开目录」结果。失败时 <paramref name="Error"/> 是能直接给用户看的原因，
+/// 前端据此决定是提示成功还是报错——之前这个按钮失败时界面上什么都看不到。
+/// </summary>
+public sealed record OpenFolderResultDto(
+	bool Opened,
+	string? Path,
+	string? Error);
 
 // ---- 请求体 ----
 
@@ -276,6 +296,8 @@ public sealed record LanguageRequest(string? Language);
 [JsonSerializable(typeof(OperationDto))]
 [JsonSerializable(typeof(ClassCountDto))]
 [JsonSerializable(typeof(DialogResultDto))]
+[JsonSerializable(typeof(OpenFolderRequest))]
+[JsonSerializable(typeof(OpenFolderResultDto))]
 [JsonSerializable(typeof(IpcRequest))]
 [JsonSerializable(typeof(IpcResponse))]
 [JsonSerializable(typeof(LoadRequest))]
