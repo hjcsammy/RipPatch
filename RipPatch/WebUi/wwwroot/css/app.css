@@ -89,6 +89,16 @@
     --accent: #0f6cbd;
     --accent-strong: #005a9e;
     --accent-soft: rgb(15 108 189 / 14%);
+    /* 语义色：警告 / 错误 / 强调，随主题切换。深色用亮色，浅色必须换深色，
+       否则就是白底白字（设置页横幅、日志级别、错误提示都踩过）。 */
+    --warn-fg: #8a5a00;
+    --warn-bg: rgb(255 200 107 / 22%);
+    --error-fg: #b42318;
+    --info-fg: #0f6cbd;
+    --accent-fg: #0f6cbd;
+    --ok-fg: #0f6c4a;
+    --hero-grad-a: #0f6cbd;
+    --hero-grad-b: #0a7a5a;
 }
 
 /* 深色：覆盖 Fluent 组件实际引用的全部中性 token。
@@ -161,6 +171,14 @@
     --accent: #4cc2ff;
     --accent-strong: #0078d4;
     --accent-soft: rgb(76 194 255 / 18%);
+    --warn-fg: #ffd89b;
+    --warn-bg: rgb(255 200 107 / 18%);
+    --error-fg: #ff8f8f;
+    --info-fg: #6fb6ff;
+    --accent-fg: #8aa4ff;
+    --ok-fg: #9ef0d0;
+    --hero-grad-a: #4cc2ff;
+    --hero-grad-b: #7ee7c1;
 }
 
 /* 切换瞬间给个过渡，避免整屏闪一下；但用户开了「减少动态效果」就不要 */
@@ -418,7 +436,7 @@ code,
 
 .class-item.is-active {
     background: color-mix(in srgb, var(--accent) 18%, transparent);
-    color: #a5e0ff;
+    color: var(--accent-fg);
 }
 
 .class-item__name {
@@ -699,6 +717,143 @@ code,
     font-size: 11px;
     opacity: 0.62;
 }
+
+/* 分组之间的细线：分组本身就是「导出 / 复制」两类的分界 */
+.context-menu__separator {
+    height: 1px;
+    margin: 4px 6px;
+    background: var(--border, #2c313a);
+}
+
+/* ---------------------------------------------------------------- 内容搜索 */
+
+/* 覆盖在资源列表上方，而不是另开一个视图：搜完点结果直接回到列表打开那个资源。 */
+.content-search {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 52vh;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border, #2c313a);
+    background: var(--surface-alt, rgb(255 255 255 / 4%));
+}
+
+/* 默认收起。上面的 display: flex 会盖掉 hidden 自带的 display: none，
+   必须显式补一条，否则「搜内容」面板会一直占着资源列表上方。 */
+.content-search[hidden] {
+    display: none;
+}
+
+.content-search__bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.content-search__input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.content-search__hint {
+    margin: 0;
+    font-size: 12px;
+    color: var(--text-muted, #9aa0aa);
+}
+
+.content-search__summary {
+    font-size: 12px;
+    color: var(--text-muted, #9aa0aa);
+}
+
+.content-search__summary:empty {
+    display: none;
+}
+
+.content-search__results {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    overflow-y: auto;
+}
+
+.content-hit {
+    border: 1px solid var(--border, #2c313a);
+    border-radius: 8px;
+    background: var(--surface, #1d2027);
+    overflow: hidden;
+}
+
+.content-hit__head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    background: transparent;
+    color: var(--text, #e6e8ec);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.content-hit__head:hover {
+    background: var(--accent-soft, rgb(96 132 255 / 14%));
+}
+
+.content-hit__name {
+    font-size: 13px;
+    font-weight: 600;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.content-hit__count {
+    font-size: 11px;
+    color: var(--accent, #8aa4ff);
+    flex: none;
+}
+
+.content-hit__class {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--text-dim, #6b7280);
+    flex: none;
+}
+
+.content-snippet {
+    display: flex;
+    gap: 8px;
+    padding: 4px 10px 6px;
+    font-size: 12px;
+    line-height: 1.5;
+    border-top: 1px solid var(--border, #2c313a);
+}
+
+.content-snippet__line {
+    flex: none;
+    color: var(--text-dim, #6b7280);
+    font-variant-numeric: tabular-nums;
+}
+
+/* 等宽字体：配置表里对齐的数字和键名才对得上 */
+.content-snippet__text {
+    font-family: "Cascadia Mono", Consolas, monospace;
+    word-break: break-all;
+}
+
+.content-snippet__text mark {
+    padding: 0 1px;
+    border-radius: 2px;
+    background: rgb(255 214 0 / 30%);
+    color: inherit;
+}
+
+.content-snippet__text mark.is-secondary {
+    background: rgb(96 132 255 / 24%);
+}
 /* ---------------------------------------------------------------- 视图切换 */
 
 .view-toggle {
@@ -781,20 +936,44 @@ code,
     background: var(--accent-soft, rgb(96 132 255 / 18%));
 }
 
-.asset-cell.is-checked .asset-cell__thumb::after {
-    content: "✓";
+/* 勾选角标：真按钮，点它就能勾上/取消，不用按 Ctrl。
+   未勾选时只显示淡淡一层描边，悬停缩略图才完全显形；
+   勾选后是实心强调色。这样既不挡图，也一定点得到。 */
+.asset-cell__tick {
     position: absolute;
     top: 4px;
     right: 4px;
+    z-index: 2;
     display: grid;
     place-items: center;
-    width: 18px;
-    height: 18px;
+    width: 22px;
+    height: 22px;
     border-radius: 50%;
+    border: 1px solid var(--border-strong, #3a4150);
+    background: rgb(0 0 0 / 35%);
+    color: transparent;
+    font-size: 12px;
+    line-height: 1;
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 100ms linear, background 100ms linear, border-color 100ms linear;
+}
+
+/* 悬停格子、或键盘聚焦时显形，提示"这里可以勾" */
+.asset-cell:hover .asset-cell__tick,
+.asset-cell:focus-visible .asset-cell__tick,
+.asset-cell.is-checked .asset-cell__tick {
+    opacity: 1;
+}
+
+.asset-cell__tick:hover {
+    border-color: var(--accent, #6b8cff);
+}
+
+.asset-cell.is-checked .asset-cell__tick {
+    border-color: var(--accent, #6b8cff);
     background: var(--accent, #6b8cff);
     color: #fff;
-    font-size: 11px;
-    line-height: 1;
 }
 
 .asset-cell__thumb {
@@ -864,6 +1043,20 @@ code,
     color: var(--text-muted, #9aa0aa);
     margin-right: auto;
 }
+
+/* 预计耗时：跟在「已选 N 项」后面，弱化处理不抢戏 */
+.batch-bar__eta {
+    font-size: 12px;
+    color: var(--text-dim, #6b7280);
+    font-variant-numeric: tabular-nums;
+    flex: none;
+}
+
+.batch-bar__option {
+    flex: none;
+    font-size: 12px;
+    color: var(--text-muted, #9aa0aa);
+}
 /* ---------------------------------------------------------------- 导出筛选 */
 
 .filter-block {
@@ -923,6 +1116,70 @@ code,
     background: var(--accent-soft, rgb(96 132 255 / 22%));
     color: var(--accent, #8aa4ff);
 }
+
+/* ---------------------------------------------------------------- 按岗位导出 */
+
+/* 两列卡片：一屏就能看全四个岗位需求，不用滚动去找 */
+.preset-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 8px;
+}
+
+/* 预设列表拿不到时整块收起（renderPresets 会加 hidden）。 */
+.preset-block[hidden] {
+    display: none;
+}
+
+.preset-card {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-strong, #3a4150);
+    border-radius: 8px;
+    background: var(--surface, #1d2027);
+    color: var(--text, #e6e8ec);
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 120ms linear, background 120ms linear;
+}
+
+.preset-card:hover {
+    border-color: var(--accent, #6b8cff);
+    background: var(--accent-soft, rgb(96 132 255 / 10%));
+}
+
+/* 当前筛选正好等于这个预设 */
+.preset-card.is-active {
+    border-color: var(--accent, #6b8cff);
+    box-shadow: 0 0 0 1px var(--accent, #6b8cff) inset;
+    background: var(--accent-soft, rgb(96 132 255 / 18%));
+}
+
+/* 这个包里没有这类资源：仍可点，但视觉上退后一步 */
+.preset-card.is-empty {
+    opacity: 0.55;
+}
+
+.preset-card__title {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.preset-card__desc {
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--text-muted, #9aa0aa);
+}
+
+.preset-card__meta {
+    margin-top: 2px;
+    font-size: 11px;
+    color: var(--text-dim, #6b7280);
+    font-variant-numeric: tabular-nums;
+}
 /* ---------------------------------------------------------------- 主题按钮 */
 
 .icon-btn {
@@ -956,4 +1213,71 @@ code,
 .icon-btn[data-mode="dark"] .icon-btn__moon,
 .icon-btn[data-mode="light"] .icon-btn__sun {
     display: block;
+}
+
+/* 只剩一种类型时『按类型分子文件夹』没有意义：隐藏掉，别让用户以为它坏了 */
+.check-row[hidden] {
+    display: none;
+}
+
+
+/* 通用兜底：任何元素只要带 hidden 属性就必须隐藏。
+   组件样式里写了 display: flex/grid 时会盖掉 hidden 自带的 display: none，
+   表现为「本该收起的面板一直挂着、弹窗关不掉」。
+   放在最后并用 !important，保证总有一条能压住。 */
+[hidden] {
+    display: none !important;
+}
+
+/* ---------------------------------------------------------------- 导出形态 */
+
+.mode-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+}
+
+.mode-card {
+    display: flex;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border-strong, #3a4150);
+    border-radius: 8px;
+    background: var(--surface, #1d2027);
+    color: var(--text, #e6e8ec);
+    cursor: pointer;
+    transition: border-color 120ms linear, background 120ms linear;
+}
+
+.mode-card:hover {
+    border-color: var(--accent, #6b8cff);
+}
+
+.mode-card.is-active {
+    border-color: var(--accent, #6b8cff);
+    box-shadow: 0 0 0 1px var(--accent, #6b8cff) inset;
+    background: var(--accent-soft, rgb(96 132 255 / 14%));
+}
+
+.mode-card input {
+    margin-top: 3px;
+    accent-color: var(--accent, #6b8cff);
+    flex: none;
+}
+
+.mode-card__body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.mode-card__title {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.mode-card__desc {
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--text-muted, #9aa0aa);
 }

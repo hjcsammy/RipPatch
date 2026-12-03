@@ -1,6 +1,10 @@
 using AssetRipper.Export.Configuration;
+using AssetRipper.Export.PrimaryContent;
+using AssetRipper.SourceGenerated.Classes.ClassID_115;
 using AssetRipper.GUI.Web;
 using AssetRipper.Import.Logging;
+using AssetRipper.IO.Files;
+using AssetRipper.Processing;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -77,6 +81,20 @@ internal sealed partial class OperationService : ILogger
 	/// <param name="only">类名筛选（逗号分隔、支持 <c>*</c>）；null/空 = 导出全部。</param>
 	/// <param name="strict">配合 <paramref name="only"/>：不跟依赖。</param>
 	public bool StartExport(string outputPath, bool createSubfolder, string? only, bool strict, out string? error)
+		=> StartExport(outputPath, createSubfolder, only, strict, rawContent: false, out error);
+
+	/// <summary>
+	/// 整包导出，可选按类名筛选。
+	/// </summary>
+	/// <param name="only">类名筛选（逗号分隔、支持 <c>*</c>）；null/空 = 导出全部。</param>
+	/// <param name="strict">配合 <paramref name="only"/>：不跟依赖。</param>
+	/// <param name="rawContent">
+	/// true = <b>只导出资源文件</b>，不生成 Unity 工程。
+	/// 走的是上游的 <c>PrimaryContentExporter</c>：图片 png、模型 glb、音频 wav、
+	/// 脚本 cs、文本 txt，各按类型摆在输出目录下。没有 Assets/ ProjectSettings/
+	/// Packages/ 这些工程结构，Unity 打不开，但可以直接拿去用。
+	/// </param>
+	public bool StartExport(string outputPath, bool createSubfolder, string? only, bool strict, bool rawContent, out string? error)
 	{
 		error = null;
 		if (string.IsNullOrWhiteSpace(outputPath))
@@ -122,7 +140,11 @@ internal sealed partial class OperationService : ILogger
 			}
 		}
 
-		return Start("export", filter is null ? "正在导出" : $"正在导出（筛选：{only}）", () =>
+		string title = rawContent
+			? (filter is null ? "正在导出资源" : $"正在导出资源（筛选：{only}）")
+			: (filter is null ? "正在导出" : $"正在导出（筛选：{only}）");
+
+		return Start("export", title, () =>
 		{
 			// 过滤器只在这次导出期间有效，导完（无论成败）都要还原，
 			// 否则会影响下一次不带筛选的导出。
@@ -132,12 +154,26 @@ internal sealed partial class OperationService : ILogger
 			{
 				AppState.CommandLineFilter = filter;
 				AppState.StrictOnly = strict;
-				GameFileLoader.ExportUnityProject(target).GetAwaiter().GetResult();
+
+				if (rawContent)
+				{
+					ExportRawContent(target, includeScripts: false);
+				}
+				else
+				{
+					GameFileLoader.ExportUnityProject(target).GetAwaiter().GetResult();
+				}
 			}
 			finally
 			{
 				AppState.CommandLineFilter = previousFilter;
 				AppState.StrictOnly = previousStrict;
+			}
+
+			if (rawContent)
+			{
+				// 资源直出没有 ExportedProject 一层，输出目录本身就是结果。
+				return target;
 			}
 
 			// 上游真正的工程根是 <target>\ExportedProject（CoreConfiguration.ProjectRootPath）。
@@ -146,6 +182,53 @@ internal sealed partial class OperationService : ILogger
 			string projectRoot = Path.Join(target, "ExportedProject");
 			return Directory.Exists(projectRoot) ? projectRoot : target;
 		});
+	}
+
+	/// <summary>
+	/// 只导出资源文件，不生成 Unity 工程。
+	///
+	/// <para>用的是上游的 <c>PrimaryContentExporter</c>：按 ContentExtractor 逐类产出
+	/// png / glb / wav / txt 等裸文件。没有 ProjectSettings、Packages、.meta。</para>
+	///
+	/// <para><b>输出里的 Assets 是什么。</b>它不是 Unity 的工程目录，而是资源按类名
+	/// 分的桶（<c>Assets/Texture2D/</c>、<c>Assets/Mesh/</c>…），这就是「按类型分目录」。
+	/// 名字沿用上游的 <c>GetBestDirectory()</c>，不另造一套。</para>
+	///
+	/// <param name="includeScripts">
+	/// 是否连脚本一起导。脚本会额外产出 <c>Scripts/</c>（反编译出的 .cs，动辄上万个）
+	/// 和 <c>Assemblies/</c>（原始 dll）。只要美术/策划素材时关掉它，
+	/// 输出就只有图片、模型、音频、文本，体积和时间都小一个量级。
+	/// </param>
+	/// </summary>
+	private static void ExportRawContent(string target, bool includeScripts)
+	{
+		if (Directory.Exists(target))
+		{
+			Logger.Info(LogCategory.Export, $"Clearing export directory '{target}'...");
+			Directory.Delete(target, true);
+		}
+		Directory.CreateDirectory(target);
+
+		FullConfiguration settings = GameFileLoader.Settings;
+		// PrimaryContentExporter 会用 ExportRootPath 决定落在哪儿；
+		// 上游的 GUI 路径里也是先赋这个值再导出，行为保持一致。
+		settings.ExportRootPath = target;
+
+		GameData gameData = AppState.LoadedGameData
+			?? throw new InvalidOperationException("还没有导入任何文件。");
+
+		PrimaryContentExporter exporter = PrimaryContentExporter.CreateDefault(gameData, settings);
+		if (!includeScripts)
+		{
+			// 覆盖掉默认的 ScriptContentExtractor：Monoscript 交给「空导出器」，
+			// 既不反编译也不产出 Scripts/ 与 Assemblies/ 两个大目录。
+			exporter.RegisterHandler<IMonoScript>(EmptyContentExtractor.Instance);
+			Logger.Info(LogCategory.Export, "Skipping scripts (raw asset export without scripts).");
+		}
+
+		Logger.Info(LogCategory.Export, $"Exporting raw assets to '{target}'...");
+		exporter.Export(GameFileLoader.GameBundle, settings, LocalFileSystem.Instance);
+		Logger.Info(LogCategory.Export, "Finished exporting raw assets.");
 	}
 
 	/// <summary>

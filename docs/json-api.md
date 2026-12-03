@@ -207,10 +207,19 @@ actually produce something for this asset.
 `outputPath` is a folder; leave it out (or `null`) and the server opens a native
 folder picker — which only works in the desktop window, not in browser mode.
 
+Four optional fields cover the "I need this image in a specific shape" cases:
+
+| Field | Default | Meaning |
+|---|---|---|
+| `format` | `null` → PNG | Image format: `png`, `jpeg` (or `jpg`), `bmp`, `tga`, `exr`, `hdr`. Ignored for non-image assets. An unknown value is a `400`, not a silent fallback. |
+| `originalSize` | `false` | Keep the asset's own extension instead of converting to PNG (`GetBestExtension()`). This is what the context-menu item "Export native size / format" sets. |
+| `scale` | `null` → 1.0 | Resize factor; `"0.5"`, `"50%"` and `"1.0"` are all accepted. Clamped to 0.05–8. Currently only applied to **Sprites** (decoded to RGBA, nearest-neighbour resampled, so pixel art keeps hard edges); a Texture is exported at native size and a warning is logged. |
+| `subfolder` | `null` | One extra folder under `outputPath`, e.g. `"Sprite"`. Used by the batch bar's "split into per-type subfolders" option. An existing folder is reused as-is. |
+
 The response names the file that was written:
 
 ```json
-{ "filePath": "D:\\Exports\\Pick\\BestScore.png", "name": "BestScore", "className": "Texture2D" }
+{ "filePath": "D:\\Exports\\Pick\\BestScore.png", "name": "BestScore", "className": "Texture2D", "extension": "png" }
 ```
 
 What comes out depends on the asset: images as `.png`, models as `.glb`, audio in
@@ -226,6 +235,88 @@ Safe to call repeatedly:
 
 This endpoint does not take part in the operation/progress mechanism; it returns
 once the file is written, so it is safe to call in a loop for batch exports.
+
+### Searching text contents
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/search/text?q=<keywords>&class=<optional>` | Find text assets whose *contents* contain the keywords |
+
+The browse-page search box matches asset **names**; this one matches what is
+inside `TextAsset` files (`.json`, `.csv`, `.txt`, `.xml`, `.lua`, …). It answers
+the designer question "which tables contain item 1001?".
+
+```bash
+curl 'http://127.0.0.1:5199/api/search/text?q=item%201001'
+```
+
+Multiple space-separated terms must **all** appear in the same asset. Matching is
+case-insensitive. `class` overrides the default filter (`TextAsset`) and accepts
+`*` wildcards.
+
+```json
+{
+  "scanned": 214,
+  "matched": 2,
+  "totalMatches": 5,
+  "truncated": false,
+  "skipped": 0,
+  "hits": [
+    {
+      "pathId": "439",
+      "className": "TextAsset",
+      "name": "ItemTable",
+      "collection": "resources.assets",
+      "collectionPath": "{\"B\":{\"P\":[]},\"I\":23}",
+      "extension": "json",
+      "matchCount": 3,
+      "snippets": [
+        {
+          "line": 42,
+          "before": "  { \"id\": ",
+          "match": "1001",
+          "after": ", \"name\": \"Sword\" },",
+          "extraHits": []
+        }
+      ]
+    }
+  ]
+}
+```
+
+- `totalMatches` counts occurrences of the **first** term, so the number is
+  explainable ("appears 37 times"), not a blend of every term.
+- `snippets` is capped at three per asset; `before` + `match` + `after` reassemble
+  the original slice, which is what the UI renders (as `textContent`, so there is
+  no HTML injection surface). Newlines inside a snippet become `⏎`.
+- `extraHits` is a flat `[offset, length, offset, length, …]` list of the other
+  terms inside the same snippet, relative to the start of `before`.
+- `scanned` is capped at 20,000 assets and `hits` at 500; when either limit is
+  hit, `truncated` is `true` and `skipped` says how many assets were not scanned.
+- With nothing loaded this returns an empty result rather than an error.
+
+### Export presets
+
+| Method | Path | Purpose |
+|---|---|---|
+| `GET` | `/api/presets` | Role-based `only` filters used by the export page |
+
+```json
+[
+  { "id": "art.image", "only": "Sprite,Texture2D", "strict": false },
+  { "id": "plan.text", "only": "TextAsset", "strict": false }
+]
+```
+
+They are just canned `only` strings — pass one straight to `/api/export`:
+
+```json
+{ "outputPath": "D:\\Exports\\Art", "createSubfolder": false, "only": "Sprite,Texture2D" }
+```
+
+Titles and descriptions live in the UI string table (`preset.<id>` /
+`preset.<id>.desc`), so a script only needs the `only` value.
+
 ### Operations
 
 | Method | Path | Purpose |

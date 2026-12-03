@@ -234,7 +234,11 @@ internal static class AssetProbe
 		return stream.ToArray();
 	}
 
-	private static DirectBitmap GetBitmap(IUnityObjectBase asset)
+	/// <summary>
+	/// 解码成位图。单资源导出要按自己的格式重新编码（右键「导出原尺寸」「按用途导出」），
+	/// 所以这里必须公开；内部对失败的资源统一返回 <see cref="DirectBitmap.Empty"/>，不会抛。
+	/// </summary>
+	public static DirectBitmap GetBitmap(IUnityObjectBase asset)
 	{
 		try
 		{

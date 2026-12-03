@@ -5,6 +5,9 @@ namespace RipPatch.Api;
 // JSON 传输对象。全部用 record + 明确的 JSON 属性名，前端不需要猜字段。
 // 这些类型只描述「给 UI 看什么」，不映射 AssetRipper 的内部模型，所以不需要
 // 跟着子模块的命名走。
+//
+// 注意：ApiJsonContext 在文件末尾，新增 DTO 一定要在那边补一行 [JsonSerializable]，
+// 否则源生成器不产出元数据，接口运行时才会在序列化处炸。
 
 /// <summary>应用与运行环境信息。</summary>
 public sealed record StatusDto(
@@ -198,21 +201,60 @@ public sealed record LoadRequest(string[] Paths);
 /// 为空表示导出全部。与命令行的 <c>--only</c> 等价，依赖默认会一起导出。
 /// </param>
 /// <param name="Strict">配合 <paramref name="Only"/>：只保留匹配的类型，不跟依赖（引用会断）。</param>
-public sealed record ExportRequest(string OutputPath, bool CreateSubfolder, string? Only = null, bool Strict = false);
+/// <param name="RawContent">
+/// true = 只导出资源文件（png / glb / wav / cs / txt…），不生成 Unity 工程。
+/// 输出目录里没有 Assets、ProjectSettings、Packages 这些结构，也没有 .meta，
+/// Unity 打不开，但可以直接拿去用。
+/// </param>
+public sealed record ExportRequest(
+	string OutputPath,
+	bool CreateSubfolder,
+	string? Only = null,
+	bool Strict = false,
+	bool RawContent = false);
 
 /// <summary>
-/// 单资源导出请求（右键菜单）：把资源写成一个文件放进 OutputPath 目录。
+/// 单资源导出请求（右键菜单 / 批量导出）：把资源写成一个文件放进 OutputPath 目录。
 /// 不会删除目录里的任何东西。
 /// </summary>
 /// <param name="Path">资源的 collectionPath（与其它资源端点同一个标识）。</param>
 /// <param name="PathId">资源在集合内的 PathID。</param>
 /// <param name="OutputPath">输出目录；为空时后端弹系统选择框，浏览器模式下返回错误。</param>
-public sealed record ExportSingleRequest(string Path, long PathId, string? OutputPath);
+/// <param name="Format">
+/// 图片输出格式（png / jpeg / bmp / tga / exr / hdr），不区分大小写。为空 = PNG。
+/// 非图片资源忽略这个字段。
+/// </param>
+/// <param name="OriginalSize">
+/// true = 按资源自己记录的扩展名输出（「导出原尺寸」菜单项），而不是统一转成 PNG。
+/// </param>
+/// <param name="Scale">
+/// 放大/缩小倍数（<c>0.5</c>、<c>50%</c> 都认）。为空或 1 = 原尺寸。
+/// 目前只对 Sprite 生效（Texture 的像素格式太杂，见 <see cref="SingleAssetExporter"/>）。
+/// </param>
+/// <param name="Subfolder">
+/// 在 OutputPath 下再套一层目录，例如按类型分好的 <c>Sprite</c>。已存在的原样使用。
+/// </param>
+public sealed record ExportSingleRequest(
+	string Path,
+	long PathId,
+	string? OutputPath,
+	string? Format = null,
+	bool OriginalSize = false,
+	string? Scale = null,
+	string? Subfolder = null);
 
 /// <summary>
 /// 单资源导出结果：写出来的那个文件的完整路径。
 /// </summary>
-public sealed record ExportSingleResult(string FilePath, string Name, string ClassName);
+public sealed record ExportSingleResult(string FilePath, string Name, string ClassName, string Extension);
+
+/// <summary>
+/// 一个按岗位的导出预设（导出页的快捷按钮）。
+/// </summary>
+/// <param name="Id">稳定标识：<c>art.image</c> / <c>plan.text</c> …</param>
+/// <param name="Only">要填进「导出内容筛选」的类名列表，语法与 <c>--only</c> 一致。</param>
+/// <param name="Strict">是否建议勾选「不跟依赖」。</param>
+public sealed record PresetDto(string Id, string Only, bool Strict);
 
 public sealed record SettingsUpdateRequest(Dictionary<string, string?> Values);
 public sealed record LanguageRequest(string? Language);
@@ -240,6 +282,13 @@ public sealed record LanguageRequest(string? Language);
 [JsonSerializable(typeof(ExportRequest))]
 [JsonSerializable(typeof(ExportSingleRequest))]
 [JsonSerializable(typeof(ExportSingleResult))]
+[JsonSerializable(typeof(PresetDto))]
+[JsonSerializable(typeof(PresetDto[]))]
+[JsonSerializable(typeof(TextSearchResultDto))]
+[JsonSerializable(typeof(TextSearchHitDto))]
+[JsonSerializable(typeof(TextSnippetDto))]
+[JsonSerializable(typeof(TextSearchHitDto[]))]
+[JsonSerializable(typeof(TextSnippetDto[]))]
 [JsonSerializable(typeof(SettingsUpdateRequest))]
 [JsonSerializable(typeof(LanguageRequest))]
 [JsonSerializable(typeof(bool))]

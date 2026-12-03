@@ -5,6 +5,8 @@ import { api, shell, isNativeShell } from './api.js';
 import { i18n } from './i18n.js';
 import { renderModel } from './model-viewer.js';
 import { initTheme, cycleThemeMode, onThemeChange, getThemeMode } from './theme.js';
+import { applyPreset, renderPresets, syncChipsHighlight, parseOnlyTokens } from './presets.js';
+import { openContentSearch, closeContentSearch, runContentSearch, isContentSearchOpen, rerenderContentSearch, closeTextViewer, copyViewerText } from './content-search.js';
 
 const $ = (id) => document.getElementById(id);
 const t = (key, fallback, params) => i18n.t(key, fallback, params);
@@ -35,7 +37,36 @@ const state = {
     multiSelected: new Map(),
     /** Shift 多选的锚点行。 */
     selectionAnchor: null,
+    /** 正在追加下一页（防止滚动反复触发同一次加载）。 */
+    loadingMore: false,
+    /** 无限滚动的监听器，只建一次。 */
+    infiniteObserver: null,
+    /** 批量导出的「上次用了哪个文件夹」，从 localStorage 恢复。 */
+    batchFolder: readStored('arp.batchFolder'),
+    /** 批量导出后是否打开文件夹。 */
+    batchOpenAfter: readStored('arp.batchOpenAfter') === 'true',
+    /** 上一次批量导出的耗时提示（毫秒/个），用来在导出前预估。 */
+    lastExportPerItemMs: Number(readStored('arp.perItemMs')) || 0,
+    /** 文本内容搜索的当前状态。 */
+    contentSearch: { open: false, busy: false, query: '', result: null },
     };
+
+/** localStorage 读失败（无痕模式 / 被禁用）时返回空串，调用方不必 try/catch。 */
+function readStored(key) {
+    try {
+        return localStorage.getItem(key) ?? '';
+    } catch {
+        return '';
+    }
+}
+
+function writeStored(key, value) {
+    try {
+        localStorage.setItem(key, value);
+    } catch {
+        // 记不住不影响本次使用
+    }
+}
 
 // 恢复上次用的视图（网格视图对图片多的游戏更顺手）。
 try {
@@ -330,6 +361,10 @@ async function refreshStatus() {
                 // 或被浏览器拦住了文件对话框——自动跳转会把人从当前页面推走。
                 updateNavAvailability();
                 await refreshStats();
+                // 预设卡片的「预计约 N 个文件」依赖当前包，导入/重置后要重算。
+                if (status.loaded) {
+                    renderPresets();
+                }
     } catch (error) {
         setStatus('offline');
         console.error(error);
@@ -505,6 +540,7 @@ async function loadAssets() {
         $('asset-count').textContent = '—';
             // 重置后必须把上一次的「加载更多」也清掉，否则它会浮在空状态上方。
             tbody.closest('.table-wrap')?.querySelector('.load-more')?.remove();
+            state.rows = [];
             return;
         }
 
@@ -536,8 +572,7 @@ async function loadAssets() {
             renderRows(page);
         }
 
-        const shown = Math.min(page.offset + page.items.length, page.total);
-        $('asset-count').textContent = `${shown.toLocaleString()} / ${page.total.toLocaleString()}`;
+        updateAssetCount();
                 refreshClassFooter();
     } catch (error) {
         empty.hidden = false;
@@ -545,62 +580,288 @@ async function loadAssets() {
     }
 }
 
+/** 已加载 / 总数。分页累加时两边都会变。 */
+function updateAssetCount() {
+    const shown = state.rows.length;
+    const total = state.total;
+    $('asset-count').textContent = `${shown.toLocaleString()} / ${Number(total).toLocaleString()}`;
+}
+
+/**
+ * 继续往下加载：把下一页**追加**到已有结果后面，而不是替换。
+ *
+ * <p>原来点「加载更多」是 offset 前移再整页重取，行为上等于「翻页」：
+ * 之前看过的几十行全被冲掉，往回翻还得重新加载。这里改成累加，
+ * 已渲染的行和它们的勾选状态都保留。</p>
+ *
+ * @param {boolean} [auto] 是否为自动预加载（自动加载不显示按钮文案变化）。
+ */
+async function loadMoreAssets(auto = false) {
+    if (state.loadingMore) {
+        return;
+    }
+    if (state.rows.length >= state.total) {
+        return;
+    }
+
+    state.loadingMore = true;
+    // 立刻切到「正在加载」状态（转圈），别等请求回来才给反馈。
+    renderLoadMoreState();
+    const token = loadAssetsToken; // 期间若有搜索/筛选变化，这次结果作废
+    const before = state.rows.length;
+
+    try {
+        const page = await api.assets({
+            q: state.filter.search,
+            class: state.filter.className,
+            sort: state.filter.sort,
+            desc: state.filter.desc,
+            offset: before,
+            limit: state.filter.limit,
+        });
+        if (token !== loadAssetsToken) {
+            return;
+        }
+
+        const known = new Set(state.rows.map((row) => cellKey(row)));
+        const fresh = (page.items ?? []).filter((row) => !known.has(cellKey(row)));
+
+        state.total = page.total;
+        state.rows = state.rows.concat(fresh);
+
+        appendRows(fresh);
+        updateAssetCount();
+        refreshSelectionMarkers();
+
+        if (state.rows.length >= state.total && !fresh.length) {
+            // 后端返回空页却仍说还有更多：防止死循环。
+            state.total = state.rows.length;
+            updateAssetCount();
+        }
+    } catch (error) {
+        console.error('load more failed', error);
+        toast(`${t('common.readFailed')}: ${error.message}`, 'error');
+    } finally {
+        state.loadingMore = false;
+        renderLoadMoreState();
+    }
+}
+
+/** 只追加新行，不重建整个 tbody：否则滚动位置和选中态都要重算。 */
+function appendRows(rows) {
+    const tbody = $('asset-rows');
+    const grid = $('asset-grid');
+    const tableFragment = document.createDocumentFragment();
+    const gridFragment = document.createDocumentFragment();
+
+    for (const row of rows) {
+        tableFragment.append(buildRow(row));
+        gridFragment.append(buildGridCell(row));
+    }
+    tbody.append(tableFragment);
+    grid.append(gridFragment);
+}
+
+/**
+ * 底部按钮的文字与状态。
+ *
+ * <p>总量不大（比如点开某一类只有几十条）时按钮不出现；
+ * 还有没加载的，按钮显示「加载更多 (剩余 N)」；全部加载完就提示已全部显示。</p>
+ */
+/**
+ * 无限滚动：不用点任何按钮，滚动时自动预加载下一页。
+ *
+ * <p><b>为什么监听 scroll 而不是只靠 IntersectionObserver。</b>
+ * 列表的滚动容器是 .table-wrap、网格是 .asset-grid，两者都<b>不是</b>
+ * window；而 root=null 的 observer 只认视口，容器滚到哪儿它都感知不到。
+ * 这里给两个容器各挂一个 scroll 监听，滚到距底部一屏（约 800px）就加载，
+ * 数据在滑动过程中就到，不会出现"滚到底停一下转圈"。</p>
+ *
+ * <p>observer 仍然保留：窗口 resize、视图切换后列表高度变化、
+ * 以及"一进来内容就不够一屏"的情况，scroll 事件不会触发，靠它兜住。</p>
+ */
+function bindInfiniteScroll() {
+    if (state.infiniteBound) {
+        return;
+    }
+    state.infiniteBound = true;
+
+    const maybeLoad = () => {
+        if (state.view !== 'browse' || !state.loaded) {
+            return;
+        }
+        if (state.loadingMore || state.rows.length >= state.total) {
+            return;
+        }
+        loadMoreAssets(true);
+    };
+
+    // 两个滚动容器各绑一次；scroll 本身很频繁，但 maybeLoad 有 loadingMore 闸门。
+    for (const selector of ['.table-wrap', '.asset-grid']) {
+        const el = document.querySelector(selector);
+        if (!el) {
+            continue;
+        }
+        el.addEventListener('scroll', () => {
+            const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+            if (remaining < 800) {
+                maybeLoad();
+            }
+        }, { passive: true });
+    }
+
+    // 兜底：内容不足一屏时 scroll 不会触发；列表重建、窗口变大也会让
+    // 底部哨兵进入视野。这里同时盯脚本区和网格区。
+    const observer = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+            maybeLoad();
+        }
+    }, { root: null, rootMargin: '800px 0px', threshold: 0 });
+
+    state.infiniteObserver = observer;
+    refreshInfiniteSentinel();
+}
+
+/**
+ * 把观察目标挂到当前可见的那个视图上。
+ *
+ * <p>列表视图的哨兵在表格后面、网格视图的哨兵在网格后面 —— 隐藏的那个
+ * 元素 observer 不会报告相交，所以每次视图切换都要重新挂。</p>
+ */
+function refreshInfiniteSentinel() {
+    if (!state.infiniteObserver) {
+        return;
+    }
+    state.infiniteObserver.disconnect();
+    const sentinel = $('load-sentinel');
+    if (sentinel) {
+        state.infiniteObserver.observe(sentinel);
+    }
+    const gridSentinel = $('grid-sentinel');
+    if (gridSentinel) {
+        state.infiniteObserver.observe(gridSentinel);
+    }
+}
+
+/**
+ * 列表底部那条状态：加载中转圈 / 继续往下滚的提示 / 已全部显示。
+ *
+ * <p>不再有「加载更多」按钮 —— 滚动即加载。留一条文字是因为完全没有反馈时，
+ * 用户会以为列表只有这么多。</p>
+ */
+function renderLoadMoreState() {
+    const wrap = $('asset-rows')?.closest('.table-wrap');
+    if (!wrap) {
+        return;
+    }
+    wrap.querySelector('.load-more')?.remove();
+
+    if (!state.loaded || state.total === 0) {
+        return;
+    }
+
+    const loaded = state.rows.length;
+    const wrapEl = document.createElement('div');
+    wrapEl.className = 'load-more';
+    wrapEl.id = 'load-more-wrap';
+
+    if (state.loadingMore) {
+        // 加载中：转圈 + 文字。没有任何反馈时，用户会以为列表卡住了。
+        const spinner = document.createElement('span');
+        spinner.className = 'spinner';
+        const text = document.createElement('span');
+        text.className = 'load-more__hint';
+        text.textContent = t('browse.autoLoading', null, {
+            shown: loaded.toLocaleString(),
+            total: Number(state.total).toLocaleString(),
+        });
+        wrapEl.append(spinner, text);
+    } else if (loaded < state.total) {
+        const hint = document.createElement('span');
+        hint.className = 'load-more__hint';
+        hint.textContent = t('browse.scrollForMore', null, {
+            shown: loaded.toLocaleString(),
+            total: Number(state.total).toLocaleString(),
+        });
+        wrapEl.append(hint);
+    } else {
+        const done = document.createElement('span');
+        done.className = 'load-more__done';
+        done.textContent = t('browse.allLoaded', null, { count: loaded.toLocaleString() });
+        wrapEl.append(done);
+    }
+
+    wrap.append(wrapEl);
+}
 function renderRows(page) {
     const tbody = $('asset-rows');
     const fragment = document.createDocumentFragment();
 
     for (const row of page.items) {
-        const tr = document.createElement('tr');
-        tr.dataset.pathId = String(row.pathId);
-        tr.dataset.path = row.collectionPath;
-        if (state.selected && state.selected.pathId === row.pathId && state.selected.path === row.collectionPath) {
-            tr.classList.add('is-selected');
-        }
-
-        const tone = toneFor(row.className);
-        tr.innerHTML = `
-            <td class="col-name"></td>
-            <td class="col-class"><span class="type-pill ${tone ? `type-pill--${tone}` : ''}"></span></td>
-            <td class="col-coll"></td>
-            <td class="col-size col-num"></td>
-            <td class="col-dim col-num"></td>`;
-        tr.querySelector('.col-name').textContent = row.name || `#${row.pathId}`;
-        tr.querySelector('.type-pill').textContent = row.className;
-        tr.querySelector('.col-coll').textContent = row.collection;
-        tr.querySelector('.col-size').textContent = row.sizeBytes ? formatBytes(row.sizeBytes) : '—';
-        tr.querySelector('.col-dim').textContent = row.width && row.height ? `${row.width}×${row.height}` : '—';
-
-        tr.addEventListener('click', () => selectAsset(row, tr));
-        // 右键：先选中这一行（用户期待右键的目标就是被操作的对象），再弹菜单。
-        tr.addEventListener('contextmenu', (event) => {
-            event.preventDefault();
-            selectAsset(row, tr);
-            openRowContextMenu(event.clientX, event.clientY, row);
-        });
-        fragment.append(tr);
+        fragment.append(buildRow(row));
     }
 
     tbody.replaceChildren(fragment);
 
     renderGrid(page);
     applyViewMode();
-
-    const wrap = tbody.closest('.table-wrap');
-    wrap.querySelector('.load-more')?.remove();
-    if (page.offset + page.items.length < page.total) {
-        const button = document.createElement('fluent-button');
-        button.className = 'load-more';
-        button.appearance = 'subtle';
-        const remaining = page.total - page.offset - page.items.length;
-        button.textContent = `${t('common.loadMore')} (${remaining.toLocaleString()})`;
-        button.addEventListener('click', () => {
-            state.filter.offset += state.filter.limit;
-            loadAssets();
-        });
-        wrap.append(button);
-    }
+    renderLoadMoreState();
 }
 
+/** 构建一行。抽出来是为了「继续加载」时能只追加新行，不重建整张表。 */
+function buildRow(row) {
+    const tr = document.createElement('tr');
+    tr.dataset.pathId = String(row.pathId);
+    tr.dataset.path = row.collectionPath;
+    if (state.selected && state.selected.pathId === row.pathId && state.selected.path === row.collectionPath) {
+        tr.classList.add('is-selected');
+    }
+
+    const tone = toneFor(row.className);
+    tr.innerHTML = `
+        <td class="col-check"><span class="row-check"></span></td>
+        <td class="col-name"></td>
+        <td class="col-class"><span class="type-pill ${tone ? `type-pill--${tone}` : ''}"></span></td>
+        <td class="col-coll"></td>
+        <td class="col-size col-num"></td>
+        <td class="col-dim col-num"></td>`;
+    tr.querySelector('.col-name').textContent = row.name || `#${row.pathId}`;
+    tr.querySelector('.type-pill').textContent = row.className;
+    tr.querySelector('.col-coll').textContent = row.collection;
+    tr.querySelector('.col-size').textContent = row.sizeBytes ? formatBytes(row.sizeBytes) : '—';
+    tr.querySelector('.col-dim').textContent = row.width && row.height ? `${row.width}×${row.height}` : '—';
+    // 右键里已经多选过的行，重渲染后也要保持勾选态（方块里的 ✓ 一并画上）。
+    if (state.multiSelected.has(cellKey(row))) {
+        tr.classList.add('is-checked');
+        tr.querySelector('.row-check')?.classList.add('is-on');
+    }
+
+    tr.addEventListener('click', (event) => {
+        // 和网格视图保持同一套手势：
+        //   Ctrl/⌘ + 点击 = 勾选/取消勾选一项
+        //   Shift + 点击 = 从锚点到当前行整段勾选
+        //   点击勾选列的小方框 = 同上（给不习惯按键的人）
+        const onCheckbox = !!event.target.closest?.('.col-check');
+        if (event.ctrlKey || event.metaKey || onCheckbox) {
+            event.preventDefault();
+            toggleMultiSelect(row, tr);
+            return;
+        }
+        if (event.shiftKey) {
+            event.preventDefault();
+            toggleMultiSelect(row, tr, true);
+            return;
+        }
+        selectAsset(row, tr);
+    });
+    // 右键：先选中这一行（用户期待右键的目标就是被操作的对象），再弹菜单。
+    tr.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        selectAsset(row, tr);
+        openRowContextMenu(event.clientX, event.clientY, row);
+    });
+    return tr;
+}
 /**
  * 网格视图：按缩略图浏览资源。
  *
@@ -613,74 +874,98 @@ function renderGrid(page) {
     const fragment = document.createDocumentFragment();
 
     for (const row of page.items) {
-        const cell = document.createElement('button');
-        cell.type = 'button';
-        cell.className = 'asset-cell';
-        cell.dataset.pathId = String(row.pathId);
-        cell.dataset.path = row.collectionPath;
-        if (state.selected && state.selected.pathId === row.pathId && state.selected.path === row.collectionPath) {
-            cell.classList.add('is-selected');
-        }
-        if (state.multiSelected?.has(cellKey(row))) {
-            cell.classList.add('is-checked');
-        }
-
-        const thumb = document.createElement('div');
-        thumb.className = 'asset-cell__thumb';
-
-        if (row.preview === 'image') {
-            const img = document.createElement('img');
-            img.loading = 'lazy';
-            img.decoding = 'async';
-            // 网格要一次显示几十上百张图，用 128 宽的缩略图足够，别拉原图。
-            img.src = api.imageUrl(row.collectionPath, row.pathId, 'png');
-            img.alt = row.name || '';
-            img.addEventListener('error', () => {
-                img.remove();
-                thumb.classList.add('is-failed');
-                thumb.textContent = row.className;
-            });
-            thumb.append(img);
-        } else {
-            thumb.classList.add('is-placeholder');
-            thumb.textContent = row.className;
-        }
-
-        const caption = document.createElement('span');
-        caption.className = 'asset-cell__name';
-        caption.textContent = row.name || `#${row.pathId}`;
-        caption.title = `${row.name || ''}  ·  ${row.collection}`;
-
-        cell.append(thumb, caption);
-
-        cell.addEventListener('click', (event) => {
-            // Ctrl/Shift 点击 = 多选（批量操作用），普通点击 = 单选预览。
-            if (event.ctrlKey || event.metaKey) {
-                event.preventDefault();
-                toggleMultiSelect(row, cell);
-                return;
-            }
-            if (event.shiftKey) {
-                event.preventDefault();
-                toggleMultiSelect(row, cell, true);
-                return;
-            }
-            selectAsset(row, cell);
-        });
-        cell.addEventListener('contextmenu', (event) => {
-            event.preventDefault();
-            if (!state.multiSelected?.has(cellKey(row))) {
-                selectAsset(row, cell);
-            }
-            openRowContextMenu(event.clientX, event.clientY, row);
-        });
-
-        fragment.append(cell);
+        fragment.append(buildGridCell(row));
     }
 
     grid.replaceChildren(fragment);
 }
 
+/** 构建一个网格单元。同样抽出来供「继续加载」追加。 */
+function buildGridCell(row) {
+    const cell = document.createElement('button');
+    cell.type = 'button';
+    cell.className = 'asset-cell';
+    cell.dataset.pathId = String(row.pathId);
+    cell.dataset.path = row.collectionPath;
+    if (state.selected && state.selected.pathId === row.pathId && state.selected.path === row.collectionPath) {
+        cell.classList.add('is-selected');
+    }
+    if (state.multiSelected?.has(cellKey(row))) {
+        cell.classList.add('is-checked');
+    }
+
+    // 勾选角标：不用 Ctrl 也能点。之前用的伪元素 ::after，看着有 ✓ 但完全点不到，
+    // 只能靠"再 Ctrl+点一次"取消，很难发现。这里改成真按钮，点它就能勾/取消。
+    const tick = document.createElement('span');
+    tick.className = 'asset-cell__tick';
+    tick.setAttribute('role', 'checkbox');
+    tick.setAttribute('aria-checked', state.multiSelected?.has(cellKey(row)) ? 'true' : 'false');
+    tick.title = t('batch.toggleHint');
+    tick.textContent = '✓';
+    tick.addEventListener('click', (event) => {
+        // 不让点击冒泡到格子本身，否则会触发一次"选中预览"。
+        event.preventDefault();
+        event.stopPropagation();
+        toggleMultiSelect(row, cell);
+    });
+
+    const thumb = document.createElement('div');
+    thumb.className = 'asset-cell__thumb';
+
+    if (row.preview === 'image') {
+        const img = document.createElement('img');
+        img.loading = 'lazy';
+        img.decoding = 'async';
+        // 网格要一次显示几十上百张图，用 128 宽的缩略图足够，别拉原图。
+        img.src = api.imageUrl(row.collectionPath, row.pathId, 'png');
+        img.alt = row.name || '';
+        img.addEventListener('error', () => {
+            img.remove();
+            thumb.classList.add('is-failed');
+            // 不能写 thumb.textContent：那会连角标一起清掉。
+            const failed = document.createElement('span');
+            failed.textContent = row.className;
+            thumb.append(failed);
+        });
+        thumb.append(img);
+    } else {
+        thumb.classList.add('is-placeholder');
+        thumb.textContent = row.className;
+    }
+
+    const caption = document.createElement('span');
+    caption.className = 'asset-cell__name';
+    caption.textContent = row.name || `#${row.pathId}`;
+    caption.title = `${row.name || ''}  ·  ${row.collection}`;
+
+    // 角标必须放在最后追加：上面 `thumb.textContent = row.className` 会把已有子节点
+    // 全部清空，先加角标就会被它清掉 —— 这正是之前角标一直不显示的原因。
+    thumb.append(tick);
+    cell.append(thumb, caption);
+
+    cell.addEventListener('click', (event) => {
+        // Ctrl/Shift 点击 = 多选（批量操作用），普通点击 = 单选预览。
+        if (event.ctrlKey || event.metaKey) {
+            event.preventDefault();
+            toggleMultiSelect(row, cell);
+            return;
+        }
+        if (event.shiftKey) {
+            event.preventDefault();
+            toggleMultiSelect(row, cell, true);
+            return;
+        }
+        selectAsset(row, cell);
+    });
+    cell.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        if (!state.multiSelected?.has(cellKey(row))) {
+            selectAsset(row, cell);
+        }
+        openRowContextMenu(event.clientX, event.clientY, row);
+    });
+    return cell;
+}
 /** 多选的稳定键：同一个 pathId 在不同集合里可能是不同资源。 */
 function cellKey(row) {
     return `${row.collectionPath}::${row.pathId}`;
@@ -720,6 +1005,28 @@ function toggleMultiSelect(row, element, range = false) {
     updateBatchBar();
 }
 
+/**
+ * 反选：当前已加载的行里，勾上的取消、没勾的勾上。
+ *
+ * <p>「先全选再点掉不要的」和「先全选再反选」是批量的常见用法；
+ * 逐个点 × 在几百行时根本不现实。</p>
+ */
+function invertSelection() {
+    if (state.rows.length === 0) {
+        return;
+    }
+    for (const row of state.rows) {
+        const key = cellKey(row);
+        if (state.multiSelected.has(key)) {
+            state.multiSelected.delete(key);
+        } else {
+            state.multiSelected.set(key, row);
+        }
+    }
+    state.selectionAnchor = null;
+    refreshSelectionMarkers();
+    updateBatchBar();
+}
 function clearMultiSelect() {
     state.multiSelected.clear();
     state.selectionAnchor = null;
@@ -731,12 +1038,59 @@ function clearMultiSelect() {
 function refreshSelectionMarkers() {
     document.querySelectorAll('#asset-rows tr').forEach((tr) => {
         const key = `${tr.dataset.path}::${tr.dataset.pathId}`;
-        tr.classList.toggle('is-checked', state.multiSelected.has(key));
+        const checked = state.multiSelected.has(key);
+        tr.classList.toggle('is-checked', checked);
+        // 行首那个小方框要靠自己的 is-on 才会画出 ✓；
+        // 只给 <tr> 加类，方框永远是空心的（之前就是这样，看着像没选中）。
+        tr.querySelector('.row-check')?.classList.toggle('is-on', checked);
     });
     document.querySelectorAll('.asset-cell').forEach((cell) => {
         const key = `${cell.dataset.path}::${cell.dataset.pathId}`;
-        cell.classList.toggle('is-checked', state.multiSelected.has(key));
+        const checked = state.multiSelected.has(key);
+        cell.classList.toggle('is-checked', checked);
+        cell.querySelector('.asset-cell__tick')?.setAttribute('aria-checked', checked ? 'true' : 'false');
     });
+
+    // 表头三态：全选 / 部分 / 未选。部分态给一条横线，
+    // 和系统复选框的 indeterminate 表现一致。
+    let checked = 0;
+    for (const row of state.rows) {
+        if (state.multiSelected.has(cellKey(row))) {
+            checked++;
+        }
+    }
+    const head = $('btn-select-all');
+    if (head) {
+        const total = state.rows.length;
+        head.classList.toggle('is-on', total > 0 && checked === total);
+        head.classList.toggle('is-partial', checked > 0 && checked < total);
+    }
+}
+
+/**
+ * 全选 / 反选当前这一页看得见的行。
+ *
+ * 只作用于「已经加载出来的行」（state.rows），不去拉后端全量：
+ * 228k 个资源全选再逐个导出，几小时也导不完，那不是一个有用的操作。
+ */
+function toggleSelectAllLoaded() {
+    if (state.rows.length === 0) {
+        return;
+    }
+    const allSelected = state.rows.every((row) => state.multiSelected.has(cellKey(row)));
+    if (allSelected) {
+        for (const row of state.rows) {
+            state.multiSelected.delete(cellKey(row));
+        }
+        state.selectionAnchor = null;
+    } else {
+        for (const row of state.rows) {
+            state.multiSelected.set(cellKey(row), row);
+        }
+        state.selectionAnchor = state.rows[state.rows.length - 1];
+    }
+    refreshSelectionMarkers();
+    updateBatchBar();
 }
 
 /** 底部批量操作条：显示“已选 N 项”以及导出。 */
@@ -750,6 +1104,8 @@ function updateBatchBar() {
     const label = $('batch-count');
     if (label) {
         label.textContent = t('batch.selected', null, { count });
+        // 多选是 Ctrl/Shift 手势，第一次用的人不一定知道；提示放在计数上，不占新空间。
+        label.title = t('batch.multiSelectHint');
     }
 
     // 缩略图网格很高，选中后操作条可能在可视区外；滚到能看见的位置，
@@ -757,6 +1113,15 @@ function updateBatchBar() {
     if (count > 0) {
         bar.scrollIntoView({ block: 'nearest' });
     }
+
+    // 「按类型分子文件夹」只在多选且选中的类型不止一种时才有意义。
+    const subfolderRow = $('batch-subfolder-row');
+    if (subfolderRow) {
+        const types = new Set([...state.multiSelected.values()].map((row) => row.className));
+        subfolderRow.hidden = types.size < 2;
+    }
+
+    refreshBatchEta();
 }
 
 /**
@@ -764,6 +1129,13 @@ function updateBatchBar() {
  *
  * 逐个调用单文件导出接口，而不是发一个大请求：
  * 这样某个资源失败不会让整批失败，也能显示进度。
+ *
+ * <p>针对「一次勾几千张图」的场景做了三件事：</p>
+ * <ul>
+ *   <li>记住上次用的文件夹：第二次导出不再重新挑目录；</li>
+ *   <li>用前几项的实际速度估出剩余时间，而不是让人盯着 "37/1200" 猜；</li>
+ *   <li>完成后按需自动打开文件夹。</li>
+ * </ul>
  */
 async function exportSelectedAssets() {
     const rows = [...state.multiSelected.values()];
@@ -784,20 +1156,29 @@ async function exportSelectedAssets() {
         // 落到手动输入。
     }
     if (!outputPath) {
-        const typed = window.prompt(t('context.typeOutput'), '');
+        const typed = window.prompt(t('context.typeOutput'), state.batchFolder || '');
         if (!typed) {
             return;
         }
         outputPath = typed;
     }
 
+    // 记住这个文件夹：批量导出常常要分几次做（先导 Sprite，再导 Texture2D）。
+    state.batchFolder = outputPath;
+    writeStored('arp.batchFolder', outputPath);
+
     const total = rows.length;
     let ok = 0;
     const failures = [];
     const button = $('btn-batch-export');
+    const startedAt = performance.now();
     if (button) {
         button.disabled = true;
     }
+
+    // 「按类型分子文件夹」：把上千个文件摊在根目录里没法看，
+    // 按类名分下去，交给程序时也正好对上 Unity 的资源目录结构。
+    const splitByType = !!$('batch-subfolder')?.checked;
 
     for (let i = 0; i < total; i++) {
         const row = rows[i];
@@ -806,21 +1187,39 @@ async function exportSelectedAssets() {
             button.textContent = `${i + 1}/${total}`;
         }
         try {
-            await api.exportSingle(row.collectionPath, row.pathId, outputPath);
+            await api.exportSingle(row.collectionPath, row.pathId, outputPath, splitByType
+                ? { subfolder: row.className }
+                : undefined);
             ok++;
         } catch (error) {
             failures.push(`${name}: ${error.message}`);
         }
+
+        // 前 3 项之后开始估时：用「已用时间 / 已完成数」外推，比固定常量靠谱。
+        if (i >= 2 && i + 1 < total) {
+            updateBatchEta(total - (i + 1), (performance.now() - startedAt) / (i + 1));
+        }
+    }
+
+    // 记下本次的平均速度，下次选中之后就能先给出预估。
+    const elapsed = performance.now() - startedAt;
+    if (ok > 0) {
+        state.lastExportPerItemMs = elapsed / ok;
+        writeStored('arp.perItemMs', String(Math.round(state.lastExportPerItemMs)));
     }
 
     if (button) {
         button.disabled = false;
         button.textContent = t('batch.export');
     }
+    $('batch-eta').hidden = true;
 
     if (failures.length === 0) {
         toast(t('batch.done', null, { ok, path: outputPath }), 'ok');
         clearMultiSelect();
+        if (state.batchOpenAfter && isNativeShell()) {
+            shell.revealInExplorer(outputPath).catch(() => { /* 打不开不影响导出结果 */ });
+        }
     } else {
         // 只要有一项失败就如实报出来，不假装成功。
         toast(t('batch.donePartial', null, { ok, failed: failures.length }), 'error', 8000);
@@ -835,6 +1234,57 @@ async function exportSelectedAssets() {
         refreshSelectionMarkers();
         updateBatchBar();
     }
+}
+
+/** 把毫秒估时渲染成中文/英文里读起来自然的样子。 */
+function formatDuration(ms) {
+    const seconds = Math.round(ms / 1000);
+    if (seconds < 1) {
+        return t('batch.etaInstant');
+    }
+    const minutes = Math.floor(seconds / 60);
+    const rest = seconds % 60;
+    if (i18n.language === 'en') {
+        if (minutes === 0) {
+            return `${seconds}s`;
+        }
+        return `${minutes}m ${String(rest).padStart(2, '0')}s`;
+    }
+    if (minutes === 0) {
+        return `${seconds} 秒`;
+    }
+    return `${minutes} 分 ${rest} 秒`;
+}
+
+/** 批量导出进度：在「已选 N 项」旁边显示剩余时间。 */
+function updateBatchEta(remaining, perItemMs) {
+    const eta = $('batch-eta');
+    if (!eta) {
+        return;
+    }
+    if (!Number.isFinite(perItemMs) || remaining <= 0) {
+        eta.hidden = true;
+        return;
+    }
+    eta.hidden = false;
+    eta.textContent = `· ${t('batch.eta', null, { time: formatDuration(perItemMs * remaining) })}`;
+}
+
+/** 选中项变化时预估总耗时（用上一次批量导出的平均速度）。 */
+function refreshBatchEta() {
+    const eta = $('batch-eta');
+    if (!eta) {
+        return;
+    }
+    const count = state.multiSelected.size;
+    const perItem = state.lastExportPerItemMs;
+    if (count === 0 || !perItem) {
+        eta.hidden = true;
+        return;
+    }
+    eta.hidden = false;
+    eta.title = t('batch.etaHint');
+    eta.textContent = `· ${t('batch.eta', null, { time: formatDuration(perItem * count) })}`;
 }
 
 /** 切换列表 / 网格视图。 */
@@ -852,6 +1302,8 @@ function setViewMode(mode) {
     }
     state.viewMode = mode;
     applyViewMode();
+    // 列表和网格的哨兵是两个元素，切换后要重新挂到可见的那个上。
+    refreshInfiniteSentinel();
     // 记住用户的选择，下次打开还是他习惯的视图。
     try {
         localStorage.setItem('arp.viewMode', mode);
@@ -879,25 +1331,6 @@ function formatBytes(bytes) {
 /** 常用类型快捷键：按资源量从多到少，覆盖绝大多数「只导某几类」的需求。 */
 const ONLY_PRESETS = ['Sprite', 'Texture2D', 'Mesh', 'Material', 'AudioClip', 'TextAsset', 'Shader', 'AnimationClip'];
 
-/** 把输入框里的 "A,B,C" 拆成 token 数组（去空、去重、保持顺序）。 */
-function parseOnlyTokens(text) {
-    const seen = new Set();
-    const tokens = [];
-    for (const raw of (text ?? '').split(',')) {
-        const token = raw.trim();
-        if (!token) {
-            continue;
-        }
-        const lower = token.toLowerCase();
-        if (seen.has(lower)) {
-            continue;
-        }
-        seen.add(lower);
-        tokens.push(token);
-    }
-    return tokens;
-}
-
 /** 点快捷按钮：已包含就移除，否则追加。 */
 function toggleOnlyToken(token) {
     const input = $('export-only');
@@ -915,41 +1348,48 @@ function toggleOnlyToken(token) {
     syncOnlyChips();
 }
 
-/** 让快捷按钮的高亮状态跟上输入框内容。 */
+/**
+ * 让快捷按钮的高亮状态跟上输入框内容。
+ *
+ * 只有「结构变了」才重建按钮：用户手填的类型要作为 chip 显示出来。
+ * 高亮本身交给 presets.js 统一算（它也要同步预设卡片的高亮）。
+ */
 function syncOnlyChips() {
     const host = $('only-chips');
     if (!host) {
         return;
     }
-    const tokens = new Set(parseOnlyTokens($('export-only')?.value).map((x) => x.toLowerCase()));
+    const tokens = parseOnlyTokens($('export-only')?.value);
+    const wanted = tokens.join('\u001f');
 
-    const fragment = document.createDocumentFragment();
-    for (const preset of ONLY_PRESETS) {
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = 'chip';
-        if (tokens.has(preset.toLowerCase())) {
-            chip.classList.add('is-on');
+    if (host.dataset.tokens !== wanted) {
+        host.dataset.tokens = wanted;
+        const fragment = document.createDocumentFragment();
+        for (const preset of ONLY_PRESETS) {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'chip';
+            chip.dataset.token = preset;
+            chip.textContent = preset;
+            fragment.append(chip);
         }
-        chip.dataset.token = preset;
-        chip.textContent = preset;
-        fragment.append(chip);
+
+        // 用户手填的非预设类型也显示出来，点一下能删掉。
+        for (const token of tokens) {
+            if (ONLY_PRESETS.some((p) => p.toLowerCase() === token.toLowerCase())) {
+                continue;
+            }
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'chip';
+            chip.dataset.token = token;
+            chip.textContent = token;
+            fragment.append(chip);
+        }
+        host.replaceChildren(fragment);
     }
 
-    // 用户手填的非预设类型也显示出来，点一下能删掉。
-    for (const token of parseOnlyTokens($('export-only')?.value)) {
-        if (ONLY_PRESETS.some((p) => p.toLowerCase() === token.toLowerCase())) {
-            continue;
-        }
-        const chip = document.createElement('button');
-        chip.type = 'button';
-        chip.className = 'chip is-on';
-        chip.dataset.token = token;
-        chip.textContent = token;
-        fragment.append(chip);
-    }
-
-    host.replaceChildren(fragment);
+    syncChipsHighlight();
 }
 
 // ---------------------------------------------------------------- 主题
@@ -989,7 +1429,13 @@ async function selectAsset(row, tr) {
             element.classList.add('is-selected');
         }
     });
-    state.selected = { path: row.collectionPath, pathId: row.pathId, row };
+    state.selected = {
+        path: row.collectionPath,
+        pathId: row.pathId,
+        row,
+        // 跳转方指定的目标标签页（内容搜索点结果时是 'text'），renderDetail 会消费它。
+        preferredTab: state.selected?.preferredTab ?? null,
+    };
         // 窄屏下详情面板是抽屉式（CSS 只在 .has-selection 时显示），必须同步这个类。
         document.querySelector('.split')?.classList.add('has-selection');
         const hasPreview = row.preview || row.audio || row.model || row.video || row.font;
@@ -1047,6 +1493,15 @@ function renderDetail() {
 
     if (!tabs.some(([key]) => key === state.detailTab)) {
         state.detailTab = tabs[0][0];
+    }
+
+    // 跳转过来的明确意图（例如从内容搜索直接看「文本」）优先于默认标签。
+    const preferred = state.selected?.preferredTab;
+    if (preferred && tabs.some(([key]) => key === preferred)) {
+        state.detailTab = preferred;
+    }
+    if (state.selected) {
+        state.selected.preferredTab = null;
     }
 
     panel.innerHTML = `
@@ -1378,8 +1833,10 @@ function buildTreeItem(node, depth) {
 /**
  * 按 pathId 打开资源详情：先查回完整的 row，再走正常的选中流程。
  * 这样详情面板、标签页、面包屑都会和从列表点进来完全一致。
+ *
+ * @param {string} [tab] 打开后停在哪个标签页（内容搜索跳转时用 'text'）。
  */
-async function openAssetByPathId(pathId, collectionPath) {
+async function openAssetByPathId(pathId, collectionPath, tab) {
     try {
         const page = await api.assets({ pathId, path: collectionPath, limit: 1 });
         const row = page?.items?.[0];
@@ -1387,6 +1844,8 @@ async function openAssetByPathId(pathId, collectionPath) {
             return;
         }
         state.selected = { path: row.collectionPath, pathId: row.pathId, row };
+        // 先记下想停的标签页：selectAsset 会重置 detailTab，等详情渲染完再改回来。
+        state.selected.preferredTab = tab ?? null;
         await selectAsset(row, null);
     } catch (error) {
         // 跳转失败不该打断当前浏览，忽略即可
@@ -1527,9 +1986,14 @@ function closeContextMenu() {
 }
 
 /**
- * 资源列表的右键菜单：把一个资源直接导出成一个文件。
+ * 资源列表的右键菜单。
  *
- * 只写文件，不删除任何东西。
+ * 菜单项按「最常用的在上面」排，并且只在真的有意义时出现：
+ * 只有图片才有「原尺寸 / 导出预览图」，只有多选了才出现「导出勾选的 N 项」。
+ * 每个菜单项下面带一行灰字说明，因为「导出这个文件」和「导出原尺寸」的区别
+ * 光看标题是看不出来的。
+ *
+ * 只写文件，不删除任何东西（导出走 /api/assets/export，后端有护栏）。
  */
 function openRowContextMenu(clientX, clientY, row) {
     closeContextMenu();
@@ -1538,25 +2002,65 @@ function openRowContextMenu(clientX, clientY, row) {
     menu.className = 'context-menu';
     menu.setAttribute('role', 'menu');
 
-    const item = document.createElement('button');
-    item.type = 'button';
-    item.className = 'context-menu__item';
-    item.setAttribute('role', 'menuitem');
+    const isImage = !!row.preview;
+    const checkedCount = state.multiSelected?.size ?? 0;
+    const rowIsChecked = checkedCount > 0 && state.multiSelected.has(cellKey(row));
 
-    const label = document.createElement('span');
-    label.className = 'context-menu__label';
-    label.textContent = t('context.exportOne');
+    /** 加一个菜单项。 */
+    const addItem = (labelKey, hintKey, handler, params) => {
+        const item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'context-menu__item';
+        item.setAttribute('role', 'menuitem');
 
-    const hint = document.createElement('span');
-    hint.className = 'context-menu__hint';
-    hint.textContent = t('context.exportOneHint');
+        const label = document.createElement('span');
+        label.className = 'context-menu__label';
+        label.textContent = t(labelKey, null, params);
 
-    item.append(label, hint);
-    item.addEventListener('click', async () => {
-        closeContextMenu();
-        await exportSingleAsset(row);
-    });
-    menu.append(item);
+        const hint = document.createElement('span');
+        hint.className = 'context-menu__hint';
+        hint.textContent = hintKey ? t(hintKey) : '';
+
+        item.append(label, hint);
+        item.addEventListener('click', async () => {
+            closeContextMenu();
+            await handler();
+        });
+        menu.append(item);
+    };
+
+    /** 分组之间的那条线。 */
+    const addSeparator = () => {
+        const line = document.createElement('div');
+        line.className = 'context-menu__separator';
+        menu.append(line);
+    };
+
+    // 一次性把几个资源全导出去：误点代价小，放在最上面。
+    if (rowIsChecked && checkedCount > 1) {
+        addItem('context.exportSelected', 'context.exportSelectedHint', exportSelectedAssets, { count: checkedCount });
+        addSeparator();
+    }
+
+    addItem('context.exportOne', 'context.exportOneHint', () => exportSingleAsset(row));
+
+    if (isImage) {
+        addItem('context.exportOriginal', 'context.exportOriginalHint', () => exportSingleAsset(row, { originalSize: true }));
+    }
+
+    addSeparator();
+
+    addItem('context.copyName', 'context.copyNameHint', () => copyText(row.name || `#${row.pathId}`));
+    addItem('context.copyPath', 'context.copyPathHint', () => copyText(`${row.collectionPath} : ${row.pathId}`));
+
+    // 属性表要单独请求一次详情；点开后再复制，避免开菜单时打断打字。
+    addItem('context.copyProps', 'context.copyPropsHint', () => copyAssetProperties(row));
+
+    if (isImage) {
+        addSeparator();
+        // 兜底项：有些资源「预览能看、右键导出会失败」，至少把眼前这张图存下来。
+        addItem('context.exportPreview', 'context.exportPreviewHint', () => exportPreviewImage(row));
+    }
 
     document.body.append(menu);
 
@@ -1568,6 +2072,49 @@ function openRowContextMenu(clientX, clientY, row) {
     menu.style.top = `${Math.max(8, top)}px`;
 
     contextMenuElement = menu;
+}
+
+/** 复制文本到剪贴板。Photino 里 navigator.clipboard 可能不可用，退回 textarea + execCommand。 */
+async function copyText(text, quiet = false) {
+    const value = String(text ?? '');
+    let ok = false;
+    try {
+        if (navigator.clipboard?.writeText) {
+            await navigator.clipboard.writeText(value);
+            ok = true;
+        }
+    } catch {
+        ok = false;
+    }
+    if (!ok) {
+        try {
+            const area = document.createElement('textarea');
+            area.value = value;
+            area.style.position = 'fixed';
+            area.style.opacity = '0';
+            document.body.append(area);
+            area.select();
+            ok = document.execCommand('copy');
+            area.remove();
+        } catch {
+            ok = false;
+        }
+    }
+    if (!quiet) {
+        toast(ok ? t('context.copySucceeded') : t('context.copyFailed'), ok ? 'success' : 'error');
+    }
+    return ok;
+}
+
+/** 把属性的「名称: 值」逐行复制，方便贴进工单。 */
+async function copyAssetProperties(row) {
+    try {
+        const detail = await api.detail(row.collectionPath, row.pathId);
+        const lines = (detail.properties ?? []).map((property) => `${property.name}: ${property.value}`);
+        await copyText(lines.join('\n'));
+    } catch (error) {
+        toast(`${t('common.readFailed')}: ${error.message}`, 'error');
+    }
 }
 
 // 点别处 / 按 Esc / 滚动 都关掉菜单（和系统菜单的行为一致）。
@@ -1588,8 +2135,10 @@ document.addEventListener('scroll', closeContextMenu, true);
  * 单资源导出：把一个资源写成一个文件放进用户选的目录。
  *
  * 安全约定：只新建文件，不删目录、不删文件。选到桌面这类危险目录时后端会拒绝。
+ *
+ * @param {object} [options] 透给后端：{ originalSize } 表示按资源自己的格式导出。
  */
-async function exportSingleAsset(row) {
+async function exportSingleAsset(row, options) {
     const title = row.name || `#${row.pathId}`;
     let outputPath = null;
 
@@ -1606,16 +2155,20 @@ async function exportSingleAsset(row) {
     }
 
     if (!outputPath) {
-        const typed = window.prompt(t('context.typeOutput'), '');
+        const typed = window.prompt(t('context.typeOutput'), state.batchFolder || '');
         if (!typed) {
             return;
         }
         outputPath = typed;
     }
 
+    // 单次导出也记住文件夹：连续导几张图时不用每次从「文档」翻起。
+    state.batchFolder = outputPath;
+    writeStored('arp.batchFolder', outputPath);
+
     toast(t('context.exporting', { name: title }));
     try {
-        const result = await api.exportSingle(row.collectionPath, row.pathId, outputPath);
+        const result = await api.exportSingle(row.collectionPath, row.pathId, outputPath, options);
         toast(t('context.exported', { path: result.filePath }), 'ok');
         // 桌面窗口里顺手在资源管理器里选中那个文件，省得用户自己去找。
         if (isNativeShell()) {
@@ -1628,6 +2181,35 @@ async function exportSingleAsset(row) {
     } catch (error) {
         toast(`${t('context.exportFailed')}：${error.message}`, 'error');
     }
+}
+
+/**
+ * 导出预览图：直接把详情面板里那张图（`/api/assets/image`）下载下来。
+ *
+ * 为什么单独一条：有些资源「预览能看、右键导出会失败」（比如解码路径不同、或者
+ * 资源类型不在单文件导出的分支里）。这时候用户想要的就是眼前这张图，点一下存下来即可。
+ * 走的是浏览器原生的 `<a download>`，不经过后端的导出流程，所以也不碰任何目录。
+ */
+function exportPreviewImage(row) {
+    if (!row?.preview) {
+        return;
+    }
+    const url = api.imageUrl(row.collectionPath, row.pathId, 'png');
+    const fileName = `${row.name || `#${row.pathId}`}.png`;
+
+    if (isNativeShell()) {
+        // 桌面壳里 <a download> 会弹保存框，不直接落盘。先存到导出文件夹，
+        // 和其它导出行为保持一致。
+        exportSingleAsset(row).catch(() => { /* 已 toast，这里吞掉避免 unhandled */ });
+        return;
+    }
+
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.append(link);
+    link.click();
+    link.remove();
 }
 
 // ---------------------------------------------------------------- 文件树
@@ -2059,6 +2641,49 @@ async function runHealthCheck() {
     }
 }
 
+/** 当前导出形态：'project'（Unity 工程）或 'raw'（纯资源文件）。 */
+function getExportMode() {
+    const checked = document.querySelector('input[name="export-mode"]:checked');
+    return checked?.value === 'raw' ? 'raw' : 'project';
+}
+
+/**
+ * 绑定导出形态的单选卡片。
+ *
+ * <p>卡片本身就是 <label>，点哪儿都能选中；这里只负责同步高亮样式，
+ * 以及把上次的选择记住（有的人就是只想要裸资源，每次都切成工程很烦）。</p>
+ */
+function bindExportMode() {
+    const saved = readStored('arp.exportMode');
+    if (saved === 'raw' || saved === 'project') {
+        const radio = document.querySelector(`input[name="export-mode"][value="${saved}"]`);
+        if (radio) {
+            radio.checked = true;
+        }
+    }
+
+    const sync = () => {
+        const mode = getExportMode();
+        for (const card of document.querySelectorAll('.mode-card')) {
+            card.classList.toggle('is-active', card.dataset.mode === mode);
+        }
+        // 标题跟着变：选「纯资源文件」还顶着「导出 Unity 工程」会让人以为选错了。
+        const title = document.getElementById('export-title');
+        if (title) {
+            title.textContent = t(mode === 'raw' ? 'export.title.raw' : 'export.title');
+        }
+        const lead = document.getElementById('export-lead');
+        if (lead) {
+            lead.textContent = t(mode === 'raw' ? 'export.lead.raw' : 'export.lead');
+        }
+        writeStored('arp.exportMode', mode);
+    };
+    sync();
+
+    for (const radio of document.querySelectorAll('input[name="export-mode"]')) {
+        radio.addEventListener('change', sync);
+    }
+}
 async function startExport() {
     if (!state.loaded) {
         toast(t('export.needLoad'), 'error');
@@ -2078,6 +2703,7 @@ async function startExport() {
             $('export-subfolder').checked,
             only || null,
             $('export-strict').checked,
+            getExportMode() === 'raw',
         );
         $('export-progress').hidden = false;
         $('progress-bar').value = 0;
@@ -2496,6 +3122,13 @@ function rerenderAfterLanguageChange() {
     if (state.stats) {
         renderWelcomeFacts();
     }
+    if (state.view === 'export') {
+        // 预设卡片的标题/说明、剩余时间文案都要跟着语言变。
+        renderPresets();
+    }
+    if (state.view === 'browse') {
+        rerenderContentSearch();
+    }
     if (state.view === 'log') {
         $('log-list').replaceChildren();
         state.logSince = undefined;
@@ -2526,7 +3159,36 @@ function bind() {
 
     // 批量操作条
     $('btn-batch-export')?.addEventListener('click', exportSelectedAssets);
+    $('btn-batch-invert')?.addEventListener('click', invertSelection);
     $('btn-batch-clear')?.addEventListener('click', clearMultiSelect);
+    // 「导出后打开文件夹」：记住勾选状态，下次还是同一个人在用。
+    const openAfter = $('batch-open-after');
+    if (openAfter) {
+        openAfter.checked = state.batchOpenAfter;
+        openAfter.addEventListener('change', () => {
+            state.batchOpenAfter = !!openAfter.checked;
+            writeStored('arp.batchOpenAfter', String(state.batchOpenAfter));
+        });
+    }
+
+    // 内容搜索：浏览页工具栏的「搜内容」按钮
+    $('btn-content-search-toggle')?.addEventListener('click', () => {
+        if (isContentSearchOpen()) {
+            closeContentSearch();
+        } else {
+            openContentSearch();
+        }
+    });
+    $('btn-content-search')?.addEventListener('click', runContentSearch);
+    $('btn-content-search-close')?.addEventListener('click', closeContentSearch);
+    $('content-search-input')?.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter') {
+            event.preventDefault();
+            runContentSearch();
+        } else if (event.key === 'Escape') {
+            closeContentSearch();
+        }
+    });
 
     // 导出页的类名筛选：点常用类型快捷按钮，往输入框里追加/移除。
     $('btn-only-clear')?.addEventListener('click', () => {
@@ -2536,6 +3198,72 @@ function bind() {
     $('export-only')?.addEventListener('input', syncOnlyChips);
     // 首次渲染就要把快捷按钮画出来，否则用户看到的是空的筛选区。
     syncOnlyChips();
+    // 按岗位导出的预设卡片：按钮本身不依赖是否导入（没导入时点一下也只是把筛选填好），
+    // 只有卡片上的「预计约 N 个文件」要等导入之后才有数，见 presets.js 的处理。
+    renderPresets();
+
+    // 两个跨模块事件：
+    //   rip:toast      —— presets.js / content-search.js 没有自己的 toast，借用这里的
+    //   rip:open-asset —— 内容搜索里点一条结果，回到列表并打开它的「文本」标签
+    window.addEventListener('rip:toast', (event) => {
+        const { message, kind } = event.detail ?? {};
+        if (message) {
+            toast(message, kind ?? 'info');
+        }
+    });
+    window.addEventListener('rip:open-asset', (event) => {
+        const { collectionPath, pathId, tab } = event.detail ?? {};
+        if (!collectionPath || !pathId) {
+            return;
+        }
+        openAssetByPathId(pathId, collectionPath, tab);
+    });
+    window.addEventListener('rip:copy', async (event) => {
+        if (event.detail?.text != null) {
+            await copyText(event.detail.text);
+        }
+    });
+
+    // 「看全文」弹窗：Esc 关闭、点遮罩关闭、复制全文。
+    $('text-viewer-close')?.addEventListener('click', closeTextViewer);
+    $('text-viewer-copy')?.addEventListener('click', copyViewerText);
+    $('text-viewer')?.addEventListener('mousedown', (event) => {
+        if (event.target === $('text-viewer')) {
+            closeTextViewer();
+        }
+    });
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && !$('text-viewer')?.hidden) {
+            closeTextViewer();
+        }
+    });
+
+    // 表头全选框：全选 / 取消全选当前已加载的行
+    $('btn-select-all')?.addEventListener('click', toggleSelectAllLoaded);
+
+    // 滚动到底部附近就自动加载下一页：滑到底就不用再点按钮。
+    // 用 IntersectionObserver 监听一个哨兵元素，比监听 scroll 事件便宜，
+    // 列表和网格两种视图都能覆盖（它们的滚动容器不同）。
+    bindInfiniteScroll();
+    // 多选快捷键：只在资源页、且焦点不在输入框里时生效。
+    // 不这么做的话，用户在搜索框按 Ctrl+A 会变成"全选资源"。
+    document.addEventListener('keydown', (event) => {
+        if (state.view !== 'browse') {
+            return;
+        }
+        const target = event.target;
+        const typing = target instanceof HTMLElement
+            && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+        if (typing) {
+            return;
+        }
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+            event.preventDefault();
+            toggleSelectAllLoaded();
+        } else if (event.key === 'Escape' && state.multiSelected.size > 0) {
+            clearMultiSelect();
+        }
+    });
 
     // 主题：深色 / 浅色 / 跟随系统，点击按钮循环切换。
     initTheme();
@@ -2580,6 +3308,7 @@ function bind() {
     });
 
     $('btn-pick-output').addEventListener('click', pickOutputFolder);
+    bindExportMode();
     $('btn-export').addEventListener('click', startExport);
     $('btn-health').addEventListener('click', runHealthCheck);
     $('btn-health-close').addEventListener('click', () => {

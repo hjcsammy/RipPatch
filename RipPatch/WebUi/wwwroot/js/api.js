@@ -61,6 +61,16 @@ export const api = {
     assetTree: (path, pathId) => request(`/api/assets/tree?path=${encodeURIComponent(path)}&pathId=${pathId}`),
     // 工程健康检查
     health: () => request('/api/health'),
+    // 文本内容搜索（策划找「这个 ID 在哪些表里」）。q 为空时后端返回空结果。
+    searchText: (q, className) => {
+        const query = new URLSearchParams({ q: q ?? '' });
+        if (className) {
+            query.set('class', className);
+        }
+        return request(`/api/search/text?${query}`);
+    },
+    // 按岗位的导出预设（美术 / 策划一键筛类型）
+    presets: () => request('/api/presets'),
 
     imageUrl: (path, pathId, ext) =>
         `/api/assets/image?path=${encodeURIComponent(path)}&pathId=${pathId}${ext ? `&ext=${ext}` : ''}`,
@@ -72,9 +82,23 @@ export const api = {
     /**
      * 右键「导出这一个」：把一个资源写成一个文件放进 outputPath 目录。
      * 不会删除目录里的任何东西。不给 outputPath 时由后端弹目录选择框。
+     *
+     * @param {object} [options]
+     * @param {string} [options.format]      图片格式（png/jpeg/bmp/tga/exr/hdr），省略 = PNG
+     * @param {boolean} [options.originalSize] 按资源自己的格式导出，不转 PNG
+     * @param {string} [options.scale]       缩放（"0.5" / "50%"），目前只对 Sprite 生效
+     * @param {string} [options.subfolder]   在 outputPath 下再套一层目录
      */
-    exportSingle: (path, pathId, outputPath) =>
-        request('/api/assets/export', json({ path, pathId, outputPath: outputPath ?? null })),
+    exportSingle: (path, pathId, outputPath, options) =>
+        request('/api/assets/export', json({
+            path,
+            pathId,
+            outputPath: outputPath ?? null,
+            format: options?.format ?? null,
+            originalSize: options?.originalSize ?? false,
+            scale: options?.scale ?? null,
+            subfolder: options?.subfolder ?? null,
+        })),
 
     settings: () => request('/api/settings'),
     saveSettings: (values) => request('/api/settings', json({ values })),
@@ -93,8 +117,8 @@ export const api = {
      * @param {string|null} only 类名筛选（逗号分隔、支持 *）；null 表示导出全部。
      * @param {boolean} strict 配合 only：不跟依赖（引用会断）。
      */
-    exportProject: (outputPath, createSubfolder, only, strict) =>
-        request('/api/export', json({ outputPath, createSubfolder, only: only || null, strict: strict ?? false })),
+    exportProject: (outputPath, createSubfolder, only, strict, rawContent) =>
+        request('/api/export', json({ outputPath, createSubfolder, only: only || null, strict: strict ?? false, rawContent: rawContent ?? false })),
     reset: () => request('/api/reset', { method: 'POST' }),
     operation: () => request('/api/operation'),
 

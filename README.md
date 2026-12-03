@@ -88,6 +88,8 @@ Full instructions, options and troubleshooting: **[Usage Guide](docs/USAGE.md)**
 ### Browsing and preview
 
 - Search by name / type / collection, with multi-keyword support
+- **Content search** inside text assets (config tables, JSON, text scripts): match count,
+  line numbers and context, plus a highlighted whole-file view
 - **List** and **thumbnail grid** views — the grid shows dozens of images per screen
 - Preview images, audio, video and fonts
 - **3D model preview** with drag to rotate and wheel to zoom, no third-party library
@@ -97,8 +99,10 @@ Full instructions, options and troubleshooting: **[Usage Guide](docs/USAGE.md)**
 | Mode | Description |
 |---|---|
 | Full export | Export the complete project, filterable by asset type |
-| Right-click single file | Save one asset straight to png / glb / wav / txt… |
-| Batch export | Select many, export once; failures stay selected for retry |
+| By role | One click for art (images / models + materials / animation) and design (text tables); still editable afterwards |
+| Right-click single file | Save one asset straight to png / glb / wav / txt…, or in its native format |
+| Right-click copy | Copy the asset name, its property table or its asset path |
+| Batch export | Select many, export once; remaining-time estimate, optional per-type subfolders, failures stay selected for retry |
 
 ### Interface
 
@@ -171,7 +175,7 @@ Requires the **.NET 10 SDK**. Two dependencies are vendored in-tree; `tools/arp.
 .\tools\arp.ps1 build      # install the SDK if needed, fetch deps, compile
 .\tools\arp.ps1 publish    # publish to publish/RipPatch-win-x64/
 .\tools\arp.ps1 package    # publish + zip (~107 MB, unzip and run)
-dotnet test RipPatch.slnx  # 155 tests
+dotnet test RipPatch.slnx  # 198 tests
 ```
 
 > ShaderRipper must be **v1.2.5+**: this project calls `Translate(model, includeDxbc)` and reads
@@ -230,6 +234,7 @@ This project is a modified version of
 | New patches | Sprite ownership conflict (export crashed when a sprite was referenced by two atlas textures), temp directory cleanup, exposed LoadedGameData |
 | New feature | Single-asset export, with a path guard that refuses to write into or delete your home/desktop/system folders |
 | UI | Thumbnail grid view, 3D model preview, batch export, export type filter, dark / light / follow-system themes |
+| Design/AI features | Text content search, role-based export presets, right-click copy, batch ETA and per-type subfolders |
 | Tooling | `tools/arp.ps1` one-click build, `启动.cmd` launcher, release packaging pipeline |
 | Docs | All READMEs, usage guide, icons |
 

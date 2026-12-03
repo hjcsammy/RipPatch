@@ -41,7 +41,9 @@
 }
 
 .welcome .accent {
-    background: linear-gradient(100deg, #4cc2ff 10%, #7ee7c1 90%);
+    /* 渐变文字必须随主题换色：深色下亮青可读，浅色下要换深色，否则白底上几乎看不见。 */
+
+    background: linear-gradient(100deg, var(--hero-grad-a) 10%, var(--hero-grad-b) 90%);
     -webkit-background-clip: text;
     background-clip: text;
     color: transparent;
@@ -228,6 +230,69 @@ body.is-resizing {
     color: var(--colorNeutralForeground2, #d0d0d0);
 }
 
+/* ---------- 多选勾选框 ---------- */
+
+/* 第一列固定窄宽，和网格视图的角标位置对得上 */
+.grid th.col-check,
+.grid td.col-check {
+    width: 34px;
+    padding-right: 0;
+    padding-left: 12px;
+    overflow: visible;
+}
+
+.row-check {
+    display: inline-grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border: 1px solid var(--border-strong, #3a4150);
+    border-radius: 4px;
+    background: transparent;
+    cursor: pointer;
+    vertical-align: middle;
+    transition: background 100ms linear, border-color 100ms linear;
+}
+
+.row-check:hover {
+    border-color: var(--accent, #6b8cff);
+}
+
+/* 已勾选：实心强调色 + 对勾 */
+.row-check.is-on {
+    border-color: var(--accent, #6b8cff);
+    background: var(--accent, #6b8cff);
+}
+
+.row-check.is-on::after {
+    content: "✓";
+    color: #fff;
+    font-size: 11px;
+    line-height: 1;
+}
+
+/* 表头那个是按钮，不是真 <input>：避免和行点击事件混淆 */
+.row-check--head {
+    padding: 0;
+    font: inherit;
+}
+
+/* 部分选中：表头显示一条横线，和系统控件的三态一致 */
+.row-check--head.is-partial::after {
+    content: "";
+    width: 8px;
+    height: 2px;
+    background: #fff;
+}
+
+.grid tbody tr.is-checked {
+    background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.grid tbody tr.is-checked:hover {
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
 .type-pill {
     display: inline-block;
     padding: 1px 8px;
@@ -403,7 +468,7 @@ body.is-resizing {
 
 .tab-btn.is-active {
     background: color-mix(in srgb, var(--accent) 22%, transparent);
-    color: #bfe9ff;
+    color: var(--accent-fg);
     border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
@@ -641,7 +706,7 @@ body.is-resizing {
     font-size: 13px;
     background: color-mix(in srgb, #ffc86b 14%, transparent);
     border: 1px solid color-mix(in srgb, #ffc86b 34%, transparent);
-    color: #ffd89b;
+    color: var(--warn-fg);
 }
 
 .settings__group {
@@ -764,15 +829,15 @@ body.is-resizing {
 }
 
 .log__row--warning .log__level {
-    color: #ffc86b;
+    color: var(--warn-fg);
 }
 
 .log__row--error .log__level {
-    color: #ff8080;
+    color: var(--error-fg);
 }
 
 .log__row--info .log__level {
-    color: #6fb6ff;
+    color: var(--info-fg);
 }
 
 .log__row--debug .log__level,
@@ -861,6 +926,13 @@ body.is-resizing {
     animation: overlay-in 120ms var(--ease);
 }
 
+/* 「看全文」弹窗默认是隐藏的（index.html 上带 hidden）。
+   下面的 display: grid 会盖掉 hidden 属性自带的 display: none，
+   必须显式补一条，否则弹窗会从页面加载起就一直空着、还关不掉。 */
+.dialog-overlay[hidden] {
+    display: none;
+}
+
 @keyframes overlay-in {
     from {
         opacity: 0;
@@ -889,7 +961,7 @@ body.is-resizing {
 .dialog__error {
     margin: 8px 0 0;
     font-size: 12px;
-    color: #ff8f8f;
+    color: var(--error-fg);
 }
 
 .dialog__actions {
@@ -908,6 +980,105 @@ body.is-resizing {
 
 .dialog--confirm {
     width: min(460px, calc(100vw - 64px));
+}
+
+/* 「看全文」弹窗：大号只读弹窗。配置表动辄几千行，宽度和高度都要给够。 */
+.dialog--viewer {
+    display: flex;
+    flex-direction: column;
+    width: min(1080px, calc(100vw - 64px));
+    height: min(82vh, 900px);
+    padding: 16px 18px 14px;
+}
+
+.dialog__viewer-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dialog__viewer-head .dialog__title {
+    flex: 1 1 auto;
+    min-width: 0;
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.dialog__viewer-meta {
+    margin: 4px 0 10px;
+    font-size: 12px;
+    color: var(--colorNeutralForeground3, #9a9a9a);
+}
+
+.dialog__viewer-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    padding: 8px 4px;
+    border: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    border-radius: 8px;
+    background: var(--colorNeutralBackground2, #1a1a1a);
+    font: 12px/1.6 "Cascadia Code", "Consolas", ui-monospace, monospace;
+}
+
+.dialog__viewer-line {
+    display: flex;
+    gap: 12px;
+    padding: 0 8px;
+    white-space: pre;
+}
+
+.dialog__viewer-line:hover {
+    background: var(--colorNeutralBackground1Hover, #232323);
+}
+
+.dialog__viewer-gutter {
+    flex: none;
+    min-width: 4ch;
+    text-align: right;
+    color: var(--colorNeutralForeground4, #6f6f6f);
+    user-select: none;
+    font-variant-numeric: tabular-nums;
+}
+
+.dialog__viewer-code {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.dialog__viewer-code mark {
+    padding: 0 1px;
+    border-radius: 2px;
+    background: rgb(255 214 0 / 32%);
+    color: inherit;
+}
+
+.dialog__viewer-text {
+    margin: 0;
+    padding: 0 12px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font: inherit;
+}
+
+/* 内容搜索结果标题行右侧的「看全文」 */
+.content-hit__view {
+    flex: none;
+    padding: 1px 8px;
+    border: 1px solid var(--border, #2c313a);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-muted, #9aa0aa);
+    font: inherit;
+    font-size: 11px;
+    cursor: pointer;
+}
+
+.content-hit__view:hover {
+    border-color: var(--accent, #6b8cff);
+    color: var(--accent, #8aa4ff);
 }
 
 .card .field {
@@ -1020,11 +1191,11 @@ body.is-resizing {
 }
 
 .side-facts dd.is-warn {
-    color: #ffc86b;
+    color: var(--warn-fg);
 }
 
 .side-facts dd.is-error {
-    color: #ff8f8f;
+    color: var(--error-fg);
 }
 
 .side-facts dd.is-path {
@@ -1053,12 +1224,12 @@ body.is-resizing {
 
 .side-tag.is-warn {
     background: color-mix(in srgb, #ffc86b 16%, transparent);
-    color: #ffd89b;
+    color: var(--warn-fg);
 }
 
 .side-tag.is-ok {
     background: color-mix(in srgb, #7ee7c1 16%, transparent);
-    color: #9ef0d0;
+    color: var(--ok-fg);
 }
 
 .side-note {
@@ -1484,7 +1655,7 @@ fluent-checkbox {
 }
 
 .health__issue--warning {
-    border-left-color: #ffc86b;
+    border-left-color: var(--warn-fg);
 }
 
 .health__issue--error {
@@ -1501,4 +1672,47 @@ fluent-checkbox {
     font-size: 12px;
     line-height: 1.5;
     color: var(--colorNeutralForeground2, #c5c9d3);
+}
+/* ---------- 继续加载 / 无限滚动 ---------- */
+
+/* 哨兵：高度为 0，只用来触发 IntersectionObserver，不占视觉空间 */
+.load-sentinel {
+    height: 1px;
+    width: 100%;
+}
+
+
+.load-more__done {
+    font-size: 12px;
+    color: var(--text-muted, #9aa0aa);
+}
+/* 加载中的转圈：纯 CSS，和系统的进度指示器观感一致 */
+.spinner {
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--border-strong, #3a4150);
+    border-top-color: var(--accent, #6b8cff);
+    border-radius: 50%;
+    animation: spinner-turn 700ms linear infinite;
+    flex: none;
+}
+
+@keyframes spinner-turn {
+    to { transform: rotate(360deg); }
+}
+
+/* 减少动态效果的用户不要转圈，改成静态提示 */
+@media (prefers-reduced-motion: reduce) {
+    .spinner {
+        animation: none;
+        border-top-color: var(--border-strong, #3a4150);
+    }
+}
+
+.load-more__hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-muted, #9aa0aa);
 }

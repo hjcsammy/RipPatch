@@ -54,10 +54,17 @@ internal static class ApiEndpoints
 		// ---- 组件树（还原 Prefab / 场景层级）----
 		api.MapGet("/assets/tree", GetAssetTree);
 
+		// ---- 文本内容搜索（策划找「这个 ID 在哪些表里」）----
+		api.MapGet("/search/text", GetTextSearch);
+
+		// ---- 按岗位的导出预设（美术 / 策划一键筛类型）----
+		api.MapGet("/presets", () => Results.Json(
+			ArtPresets.All.Select(p => new PresetDto(p.Id, p.Only, p.Strict)).ToArray()));
+
 		// ---- 工程健康检查（导出前评估能不能用）----
 		api.MapGet("/health", GetHealth);
 
-		// ---- 单资源导出（右键菜单用）----
+		// ---- 单资源导出（右键菜单 / 批量导出用）----
 		api.MapPost("/assets/export", ExportSingleAsset);
 
 		// ---- 语言 ----
@@ -287,6 +294,22 @@ internal static class ApiEndpoints
 	}
 
 	/// <summary>
+	/// 在文本资源里搜索关键词。浏览页的搜索框只匹配资源名，这里匹配资源<b>内容</b>。
+	/// 只搜 TextAsset（策划数据的主体）；传 <c>class</c> 可以扩大到别的类型。
+	/// </summary>
+	private static IResult GetTextSearch(HttpRequest request)
+	{
+		if (!GameFileLoader.IsLoaded)
+		{
+			return Results.Json(new TextSearchResultDto(0, 0, 0, false, 0, []));
+		}
+
+		string query = request.Query["q"].ToString();
+		string? className = request.Query["class"].ToString() is { Length: > 0 } value ? value : null;
+		return Results.Json(TextSearch.Search(query, className));
+	}
+
+	/// <summary>
 	/// 还原资源所在的组件层级树。只有 GameObject / 组件类资源有树，
 	/// 其它类型返回 204（前端据此不显示「层级」标签）。
 	/// </summary>
@@ -433,16 +456,51 @@ internal static class ApiEndpoints
 
 		try
 		{
-			string filePath = SingleAssetExporter.ExportFile(asset, output);
+			ExportOptionsImage options = BuildImageOptions(body);
+			string filePath = SingleAssetExporter.ExportFile(
+				asset,
+				output,
+				options,
+				AssetExportPlan.OriginalOnly,
+				fileName: null,
+				subfolder: body.Subfolder);
 			return Results.Json(new ExportSingleResult(
 				FilePath: filePath,
 				Name: asset.GetBestName(),
-				ClassName: asset.ClassName));
+				ClassName: asset.ClassName,
+				Extension: Path.GetExtension(filePath).TrimStart('.')));
 		}
 		catch (Exception ex)
 		{
 			return Results.BadRequest(new { error = ex.Message });
 		}
+	}
+
+	/// <summary>把请求里的格式 / 原尺寸 / 缩放翻译成导出选项。格式写错时直接报错，不静默回退。</summary>
+	private static ExportOptionsImage BuildImageOptions(ExportSingleRequest body)
+	{
+		ImageExportFormat? format = null;
+		if (!string.IsNullOrWhiteSpace(body.Format))
+		{
+			string raw = body.Format!.Trim().TrimStart('.').ToLowerInvariant();
+			if (!ImageExportFormat.TryGetFromExtension(raw, out ImageExportFormat parsed))
+			{
+				throw new InvalidOperationException(
+					$"不支持的图片格式：{body.Format}。可用：png / jpeg / bmp / tga / exr / hdr。");
+			}
+			format = parsed;
+		}
+
+		double? scale = ExportOptionsImage.ParseScale(body.Scale);
+		if (!string.IsNullOrWhiteSpace(body.Scale) && scale is null)
+		{
+			throw new InvalidOperationException($"无法识别的缩放比例：{body.Scale}。示例：1.0、0.5、50%。");
+		}
+
+		return new ExportOptionsImage(
+			Format: format,
+			OriginalSize: body.OriginalSize,
+			Scale: scale ?? 1.0);
 	}
 
 	#endregion
@@ -511,7 +569,12 @@ internal static class ApiEndpoints
 			return Results.Conflict(new { error = "已有任务在运行。" });
 		}
 		if (!OperationService.Instance.StartExport(
-				body.OutputPath ?? string.Empty, body.CreateSubfolder, body.Only, body.Strict, out string? error))
+				body.OutputPath ?? string.Empty,
+				body.CreateSubfolder,
+				body.Only,
+				body.Strict,
+				body.RawContent,
+				out string? error))
 		{
 			return Results.BadRequest(new { error });
 		}
