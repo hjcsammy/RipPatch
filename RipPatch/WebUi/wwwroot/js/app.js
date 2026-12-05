@@ -202,11 +202,47 @@ function updateNavAvailability() {
 /** 退场视图的清理定时器。切换很快时只保留最后一次，避免旧视图长期挂在 DOM 里。 */
 let viewLeaveTimer = 0;
 
+/**
+ * 把导航栏的选中指示条滑到当前项。
+ *
+ * <p>整栏只有一条竖条：切视图时它从旧位置移到新位置，比「旧的灭、新的长出来」
+ * 更容易让人跟住「选中去了哪」。位置按 offsetTop 算，不写死行高 ——
+ * 以后加减导航项、改内边距都不用动这里。</p>
+ */
+function syncRailIndicator() {
+    const rail = document.querySelector('.rail');
+    const indicator = rail?.querySelector('.rail__indicator');
+    if (!rail || !indicator) {
+        return;
+    }
+    const active = rail.querySelector('.rail__item.is-active');
+    if (!active) {
+        indicator.style.opacity = '0';
+        return;
+    }
+    const y = active.offsetTop + (active.offsetHeight - indicator.offsetHeight) / 2;
+
+    if (!indicator.dataset.ready) {
+        // 首次定位先关过渡再落位，否则开屏会看到它从栏顶滑下来
+        indicator.style.transition = 'none';
+        indicator.style.translate = `0 ${y}px`;
+        indicator.style.opacity = '1';
+        void indicator.offsetHeight;
+        indicator.style.transition = '';
+        indicator.dataset.ready = '1';
+        return;
+    }
+
+    indicator.style.translate = `0 ${y}px`;
+    indicator.style.opacity = '1';
+}
+
 function setView(view) {
     state.view = view;
     document.querySelectorAll('.rail__item[data-nav]').forEach((item) => {
         item.classList.toggle('is-active', item.dataset.nav === view);
     });
+    syncRailIndicator();
 
     const target = view === 'welcome' ? 'welcome' : view;
 
@@ -551,6 +587,9 @@ function toneFor(className) {
     return '';
 }
 
+/** 上一次画类型列表时的「类型集合」签名，用来判断柱子要不要重新播入场动画。 */
+let classPanelSignature = '';
+
 function renderClassPanel() {
     const body = $('side-body');
     if (!state.loaded) {
@@ -627,9 +666,18 @@ function renderClassPanel() {
 
     // 柱子按行号错开出场：整片一起长像进度条在刷新，错开才有「数据铺开」的感觉。
     // 12 条以后不再加延迟，否则长列表末尾要等半秒才动。
-    list.querySelectorAll('.class-item__fill').forEach((fill, index) => {
-        fill.style.animationDelay = `${Math.min(index, 12) * 18}ms`;
-    });
+    //
+    // 只在「类型集合变了」时播一次。点侧栏切筛选也会重画这块，
+    // 如果每次都重播，就变成点一下整列重长一遍，像是侧栏在刷新 —— 反而干扰。
+    const classesKey = state.classes.map((item) => `${item.name}:${item.count}`).join(',');
+    if (classesKey !== classPanelSignature) {
+        classPanelSignature = classesKey;
+        list.querySelectorAll('.class-item__fill').forEach((fill, index) => {
+            fill.style.animationDelay = `${Math.min(index, 12) * 18}ms`;
+        });
+    } else {
+        list.classList.add('is-settled');
+    }
 
     body.replaceChildren(list);
 
@@ -1511,6 +1559,102 @@ function bindGridKeyboard() {
         cells[next].focus();
         cells[next].scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
+}
+
+/**
+ * 网格卡片的 3D 倾斜：指针在卡片里移动，卡片朝着指针那一侧压下去。
+ *
+ * <p>只改两个 CSS 变量（--tilt-x / --tilt-y），旋转写在 CSS 的 :hover 里，
+ * 不悬停时保持 transform: none —— 一屏几百张卡片，每张都挂个 3D 变换会各自
+ * 合成一层，纯属白花显存。</p>
+ *
+ * <p>触摸和笔不参与：它们没有"悬停"概念，倾斜只会跟着拖拽乱抖。</p>
+ */
+function bindCardTilt() {
+    const grid = $('asset-grid');
+    if (!grid) {
+        return;
+    }
+
+    // 最大角度：再大就不像"一张卡片被压了一下"，像纸片在飘
+    const max = 11;
+    let current = null;
+
+    const reset = () => {
+        if (!current) {
+            return;
+        }
+        current.style.removeProperty('--tilt-x');
+        current.style.removeProperty('--tilt-y');
+        current = null;
+    };
+
+    grid.addEventListener('pointermove', (event) => {
+        if (event.pointerType !== 'mouse' || !motionAllowed()) {
+            reset();
+            return;
+        }
+        const cell = event.target.closest?.('.asset-cell');
+        if (!cell) {
+            reset();
+            return;
+        }
+        if (cell !== current) {
+            reset();
+            current = cell;
+        }
+
+        const rect = cell.getBoundingClientRect();
+        // -1（左/上）..1（右/下）
+        const px = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
+        const py = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
+        // 指针那一侧"压下去"：右边压下去是 rotateY 正方向，下边压下去是 rotateX 负方向
+        cell.style.setProperty('--tilt-y', `${(px * max).toFixed(2)}deg`);
+        cell.style.setProperty('--tilt-x', `${(-py * max).toFixed(2)}deg`);
+    });
+
+    grid.addEventListener('pointerleave', reset);
+}
+
+/**
+ * 卡片上的跟随高光：指针在卡片里移动，一团柔光跟着走。
+ *
+ * <p>导出页的预设卡 / 模式卡比缩略图大得多，几块一起做 3D 旋转会晃眼睛，
+ * 所以那里只给光斑、不旋转。同样只写两个 CSS 变量，不碰布局。</p>
+ */
+function bindCardSpotlight(rootSelector, cardSelector) {
+    const root = document.querySelector(rootSelector);
+    if (!root) {
+        return;
+    }
+
+    let current = null;
+    const clear = () => {
+        if (!current) {
+            return;
+        }
+        current.style.removeProperty('--spot-x');
+        current.style.removeProperty('--spot-y');
+        current = null;
+    };
+
+    root.addEventListener('pointermove', (event) => {
+        if (event.pointerType !== 'mouse' || !motionAllowed()) {
+            clear();
+            return;
+        }
+        const card = event.target.closest?.(cardSelector);
+        if (!card) {
+            clear();
+            return;
+        }
+        current = card;
+        const rect = card.getBoundingClientRect();
+        card.style.setProperty('--spot-x', `${(((event.clientX - rect.left) / rect.width) * 100).toFixed(1)}%`);
+        card.style.setProperty('--spot-y', `${(((event.clientY - rect.top) / rect.height) * 100).toFixed(1)}%`);
+    });
+
+    root.addEventListener('pointerleave', clear);
 }
 
 function setViewMode(mode) {
@@ -4271,6 +4415,9 @@ function bind() {
     $('btn-pick-output').addEventListener('click', pickOutputFolder);
     bindExportMode();
     bindGridKeyboard();
+    bindCardTilt();
+    // 导出页的预设卡和模式卡：跟随指针的柔光
+    bindCardSpotlight('#view-export', '.preset-card, .mode-card');
     $('btn-export').addEventListener('click', startExport);
     $('btn-health').addEventListener('click', runHealthCheck);
     $('btn-health-close').addEventListener('click', () => {

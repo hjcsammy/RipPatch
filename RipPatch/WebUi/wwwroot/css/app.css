@@ -438,6 +438,7 @@ fluent-progress-bar[hidden] {
 
 .rail {
     grid-area: nav;
+    position: relative;   /* 指示条的定位上下文 */
     display: flex;
     flex-direction: column;
     align-items: stretch;
@@ -475,32 +476,28 @@ fluent-progress-bar[hidden] {
 }
 
 .rail__item.is-active {
-    /* 选中态用左侧竖条 + 品牌色，比整块高亮更克制 */
+    /* 选中态用左侧竖条 + 品牌色，比整块高亮更克制。
+       竖条本身是整栏共用的一条 .rail__indicator，见下面 —— 它负责「滑过去」，
+       这里只管文字和底的变色。 */
     position: relative;
     color: var(--accent);
     background: var(--colorNeutralBackground1Selected);
 }
 
-.rail__item.is-active::before {
-    content: "";
+/* 选中指示条：全栏只有这一条，切视图时从旧位置滑到新位置。
+   位置/高度由 syncRailIndicator() 写到 style 上（left 固定贴栏左边缘）。
+   首次定位时 JS 会临时关掉过渡，免得开屏从顶部滑下来。 */
+.rail__indicator {
     position: absolute;
-    left: -6px;
-    top: 50%;
-    translate: 0 -50%;
+    left: 0;
+    top: 0;
     width: 3px;
     height: 20px;
     border-radius: 0 2px 2px 0;
     background: var(--accent);
-    /* 竖条从中间展开，视线能跟着「选中跳到哪一项」走。
-       scale 是独立的变换属性，和上面的 translate 各算各的，不会互相覆盖。 */
-    animation: rail-bar-in var(--dur-base) var(--ease-decel);
-}
-
-@keyframes rail-bar-in {
-    from {
-        scale: 1 0.15;
-        opacity: 0;
-    }
+    opacity: 0;
+    pointer-events: none;
+    transition: translate var(--dur-base) var(--ease-decel), opacity var(--dur-fast) linear;
 }
 
 .rail__spacer {
@@ -651,6 +648,12 @@ fluent-progress-bar[hidden] {
        宽度是 JS 写上去的百分比，走 transform 才既保住精确占比又不用逐条写关键帧。
        延迟由 JS 按行号写 animation-delay，整片一起长会像进度条刷新。 */
     animation: class-bar-in var(--dur-base) var(--ease-decel) backwards;
+}
+
+/* 只是切筛选（类型集合没变）时不再放生长动画：
+   每次点类型整列都重长一遍，看起来像侧栏在刷新。 */
+.class-list.is-settled .class-item__fill {
+    animation: none;
 }
 
 @keyframes class-bar-in {
@@ -986,6 +989,18 @@ fluent-progress-bar[hidden] {
     border: 1px solid var(--border);
     background: var(--surface);
     box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
+    /* 进场从触发点那一侧轻微展开：右键菜单在光标处、弹出菜单在按钮下方，
+       统一用左上角做原点，看起来都是"从这里长出来"。
+       菜单是瞬时关闭的（点别处就收起），所以只做进场，不做退场。 */
+    transform-origin: top left;
+    animation: menu-in var(--dur-quick) var(--ease-decel);
+}
+
+@keyframes menu-in {
+    from {
+        opacity: 0;
+        scale: 0.96;
+    }
 }
 
 .context-menu__item {
@@ -1230,14 +1245,19 @@ fluent-progress-bar[hidden] {
     cursor: pointer;
     overflow: hidden;
     transition: border-color var(--dur-quick) var(--ease), background var(--dur-quick) var(--ease),
-        translate var(--dur-quick) var(--ease), box-shadow var(--dur-quick) var(--ease);
+        translate var(--dur-quick) var(--ease), box-shadow var(--dur-quick) var(--ease),
+        transform var(--dur-fast) var(--ease-decel);
 }
 
-/* 悬停只抬 1px：一屏几十个格子，抬多了像整块在抖 */
+/* 悬停只抬 1px：一屏几十个格子，抬多了像整块在抖。
+   3D 倾斜只挂在 :hover 上 —— 卡片不悬停时保持 transform: none，
+   否则几百张卡片各自合成一层，显存和绘制都白花。
+   --tilt-x / --tilt-y 由 JS 按指针位置写（见 bindCardTilt）。 */
 .asset-cell:hover {
     border-color: var(--border-strong);
     translate: 0 -1px;
     box-shadow: 0 4px 12px rgb(0 0 0 / 22%);
+    transform: perspective(620px) rotateX(var(--tilt-x, 0deg)) rotateY(var(--tilt-y, 0deg)) scale3d(1.02, 1.02, 1);
 }
 
 .asset-cell.is-selected {
@@ -1477,12 +1497,46 @@ fluent-progress-bar[hidden] {
     font: inherit;
     text-align: left;
     cursor: pointer;
+    position: relative;
     transition: border-color 120ms linear, background 120ms linear;
 }
 
+/* 跟随鼠标的柔光：--spot-x / --spot-y 由 JS 写入（见 bindCardSpotlight）。
+   导出页的卡片比缩略图大得多，几块一起做 3D 旋转会晃眼睛，所以这里只给光、不转。 */
+.preset-card::after,
+.mode-card::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    /* 椭圆而不是正圆：导出页的卡片很扁（约 300×75），正圆半径要么盖满整张、
+       要么小得像个点。横向按卡片宽取比例、纵向拉高，光斑才「跟着走」且不超过卡片。 */
+    background: radial-gradient(
+        ellipse 45% 170% at var(--spot-x, 50%) var(--spot-y, 50%),
+        color-mix(in srgb, var(--accent) 30%, transparent),
+        transparent 70%);
+    transition: opacity var(--dur-fast) linear;
+}
+
+.preset-card:hover::after,
+.mode-card:hover::after {
+    opacity: 1;
+}
+
+/* 已选中/激活的卡片本身铺了强调底色，光斑再满强度会糊成一片蓝 */
+.preset-card.is-active:hover::after,
+.mode-card.is-active:hover::after {
+    opacity: 0.7;
+}
+
+/* 悬停反馈交给跟随指针的柔光，不再整块铺一层 accent-soft ——
+   两者同时存在时，光斑被底色吃掉，看起来「什么都没变」。
+   补一点投影兜底：指针停在角落时，整张卡也得有「被指到」的形变感。 */
 .preset-card:hover {
     border-color: var(--accent);
-    background: var(--accent-soft);
+    box-shadow: 0 2px 10px rgb(0 0 0 / 20%);
 }
 
 /* 当前筛选正好等于这个预设 */
@@ -1586,6 +1640,7 @@ fluent-progress-bar[hidden] {
     background: var(--surface);
     color: var(--text);
     cursor: pointer;
+    position: relative;
     transition: border-color 120ms linear, background 120ms linear;
 }
 
