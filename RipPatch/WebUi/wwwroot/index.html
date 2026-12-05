@@ -34,6 +34,16 @@
                 }
             } catch (e) { /* 同上 */ }
             document.documentElement.dataset.motion = motion;
+
+            // 密度也要在首屏定好，否则会先按标准行高画一屏再跳成紧凑。
+            var density = 'standard';
+            try {
+                var savedDensity = localStorage.getItem('arp.density');
+                if (savedDensity === 'compact' || savedDensity === 'standard' || savedDensity === 'comfortable') {
+                    density = savedDensity;
+                }
+            } catch (e) { /* 同上 */ }
+            document.documentElement.dataset.density = density;
         })();
     </script>
     <link rel="stylesheet" href="css/app.css" />
@@ -69,7 +79,10 @@
                 <span class="titlebar__name">RipPatch</span>
                 <span class="titlebar__env" id="env-badge" hidden></span>
             </div>
-            <fluent-progress-bar class="titlebar__progress" id="global-progress" value="0" visible="false"></fluent-progress-bar>
+            <!-- 这个组件没有 visible 属性（以前写 visible="false" 是无效的，
+                 进度条一直画着一条空槽）。显隐直接用 hidden，全局的
+                 [hidden] { display: none !important } 会接管。 -->
+            <fluent-progress-bar class="titlebar__progress" id="global-progress" value="0" hidden></fluent-progress-bar>
             <div class="titlebar__spacer"></div>
             <button class="icon-btn" id="btn-theme" type="button" data-i18n-title="theme.switch">
                 <svg class="icon-btn__sun" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11a3 3 0 100-6 3 3 0 000 6zm0-9a.75.75 0 01.75.75v1a.75.75 0 01-1.5 0v-1A.75.75 0 018 2zm0 10a.75.75 0 01.75.75v1a.75.75 0 01-1.5 0v-1A.75.75 0 018 12zM2 8a.75.75 0 01.75-.75h1a.75.75 0 010 1.5h-1A.75.75 0 012 8zm10 0a.75.75 0 01.75-.75h1a.75.75 0 010 1.5h-1A.75.75 0 0112 8zM3.76 3.76a.75.75 0 011.06 0l.7.7a.75.75 0 11-1.06 1.06l-.7-.7a.75.75 0 010-1.06zm7.48 7.48a.75.75 0 011.06 0l.7.7a.75.75 0 11-1.06 1.06l-.7-.7a.75.75 0 010-1.06zm1.76-7.48a.75.75 0 010 1.06l-.7.7a.75.75 0 11-1.06-1.06l.7-.7a.75.75 0 011.06 0zM5.52 11.24a.75.75 0 010 1.06l-.7.7a.75.75 0 11-1.06-1.06l.7-.7a.75.75 0 011.06 0z"/></svg>
@@ -170,7 +183,24 @@
                     </div>
                     <h1><span data-i18n="welcome.title1"></span><br /><span class="accent" data-i18n="welcome.title2"></span></h1>
                     <p class="welcome__lead" data-i18n="welcome.lead"></p>
-                    <div class="welcome__actions">
+                    <!-- 导入进度：放在按钮的位置上。以前导入只有标题栏那条 2px 细线，
+                         点完「选择游戏目录」后界面几乎没反应，很容易以为没点上。 -->
+                    <div class="welcome__progress" id="welcome-progress" hidden>
+                        <div class="welcome__progress-head">
+                            <span class="welcome__progress-title" data-i18n="import.progress.title"></span>
+                            <span class="welcome__progress-percent" id="welcome-progress-percent">0%</span>
+                        </div>
+                        <div class="progress-track" id="welcome-progress-track"
+                             role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                            <span class="progress-track__fill" id="welcome-progress-fill"></span>
+                        </div>
+                        <div class="welcome__progress-meta">
+                            <span id="welcome-progress-stage"></span>
+                            <span id="welcome-progress-time"></span>
+                        </div>
+                        <p class="welcome__progress-detail" id="welcome-progress-detail" hidden></p>
+                    </div>
+                    <div class="welcome__actions" id="welcome-actions">
                         <fluent-button appearance="accent" size="large" id="btn-load-folder">
                             <svg slot="start" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
                                 <path d="M3 7h6l2 2h10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke-linejoin="round" />
@@ -262,7 +292,7 @@
 
             <section class="view" data-view="tree" id="view-tree">
                 <div class="tree-view">
-                    <div id="tree-root" class="tree"></div>
+                    <div id="tree-root" class="tree" role="tree"></div>
                 </div>
             </section>
 

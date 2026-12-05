@@ -92,8 +92,8 @@
     position: relative;
     max-width: 58ch;
     margin: 0 0 26px;
-    font-size: 15px;
-    color: var(--colorNeutralForeground2, #d0d0d0);
+    font-size: var(--fs-title);
+    color: var(--colorNeutralForeground2);
 }
 
 .welcome__actions {
@@ -101,6 +101,89 @@
     display: flex;
     gap: 10px;
     flex-wrap: wrap;
+}
+
+/* ---------- 首页：导入进度 ----------
+ * 导入时按钮整排让位给这张卡：进度、当前阶段、时间都摆在同一块里。
+ * 卡片比画布亮一档（--surface），和导出页的卡片是同一套层级语言。
+ */
+.welcome__progress {
+    position: relative;
+    max-width: 560px;
+    margin: 0 0 4px;
+    padding: 16px 18px 14px;
+    border-radius: var(--r-lg);
+    border: 1px solid var(--border);
+    background: var(--surface);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+    transition: opacity var(--dur-fast) var(--ease-decel), translate var(--dur-fast) var(--ease-decel);
+}
+
+/* 出现时轻微上浮，和其它面板走同一套动效语言 */
+@starting-style {
+    .welcome__progress:not([hidden]) {
+        opacity: 0;
+        translate: 0 6px;
+    }
+}
+
+.welcome__progress-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 10px;
+}
+
+.welcome__progress-title {
+    font-size: var(--fs-title);
+    font-weight: 600;
+}
+
+.welcome__progress-percent {
+    font-size: var(--fs-secondary);
+    font-variant-numeric: tabular-nums;
+    color: var(--accent);
+}
+
+/* 进度条：6px 圆头，比标题栏那条 2px 的细线显眼得多 */
+.progress-track {
+    height: 6px;
+    border-radius: var(--r-pill);
+    background: rgb(255 255 255 / 8%);
+    overflow: hidden;
+}
+
+:root[data-theme="light"] .progress-track {
+    background: rgb(0 0 0 / 8%);
+}
+
+.progress-track__fill {
+    display: block;
+    width: 0;
+    height: 100%;
+    border-radius: inherit;
+    background: linear-gradient(90deg, var(--accent), var(--accent-strong));
+    transition: width var(--dur-base) var(--ease);
+}
+
+.welcome__progress-meta {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    margin-top: 8px;
+    font-size: var(--fs-secondary);
+    color: var(--colorNeutralForeground2);
+}
+
+/* 上游日志原文：不翻译，原样给出来，卡住时用户能看懂停在哪一步 */
+.welcome__progress-detail {
+    margin: 8px 0 0;
+    font: var(--fs-label) / 1.5 "Cascadia Code", "Consolas", ui-monospace, monospace;
+    color: var(--colorNeutralForeground3);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .welcome__facts {
@@ -116,15 +199,15 @@
 }
 
 .welcome__facts dt {
-    font-size: 11px;
+    font-size: var(--fs-label);
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
 }
 
 .welcome__facts dd {
     margin: 2px 0 0;
-    font-size: 18px;
+    font-size: var(--fs-dialog);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
 }
@@ -164,12 +247,68 @@
     display: none;
 }
 
+/* ---------- 网格视图：详情改成右侧浮层 ----------
+ * 推挤式布局会把网格挤窄 → 列数变化 → 刚点的那一格瞬间跳到别的行列，
+ * 用户当场就找不到自己选了什么。浮层不参与布局，网格宽度一动不动。
+ * 窄窗口下（<=1000px）本来就是底部抽屉，这里只处理宽屏。
+ */
+.split--detail-overlay {
+    position: relative;
+}
+
+/* 网格占满整行，详情不再占列 */
+.split--detail-overlay.has-selection {
+    grid-template-columns: minmax(0, 1fr) 0 0;
+}
+
+.split--detail-overlay.has-selection .split__gutter {
+    display: none;
+}
+
+.split--detail-overlay.has-selection .detail {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: var(--detail-clamped);
+    z-index: 6;
+    border-left: 1px solid var(--border);
+    box-shadow: -10px 0 28px rgb(0 0 0 / 28%);
+    animation: detail-slide-in var(--dur-base) var(--ease-decel);
+}
+
+@keyframes detail-slide-in {
+    from {
+        opacity: 0;
+        translate: 14px 0;
+    }
+}
+
+/* 浮层会盖住一部分网格，必须给一个关掉它的入口。
+   推挤式布局时这块内容是显示不出来的（详情一直占着右侧，不需要关）。 */
+.split--detail-overlay .detail__close {
+    display: block;
+}
+
+/* 列表视图的详情是推挤式：出现时淡入 + 轻微右移，
+   和网格视图浮层的滑入用同一套「出现」语言。 */
+.split:not(.split--detail-overlay) .detail {
+    transition: opacity var(--dur-fast) var(--ease-decel), translate var(--dur-fast) var(--ease-decel);
+}
+
+@starting-style {
+    .split.has-selection:not(.split--detail-overlay) .detail {
+        opacity: 0;
+        translate: 8px 0;
+    }
+}
+
 /* 分隔条：可左右拖动调整详情宽度 */
 .split__gutter {
     position: relative;
     border: 0;
     padding: 0;
-    background: var(--colorNeutralStroke3, #232323);
+    background: var(--colorNeutralStroke3);
     cursor: col-resize;
     transition: background 120ms var(--ease);
 }
@@ -179,7 +318,7 @@
     content: "";
     position: absolute;
     inset: 0 2px;
-    background: var(--colorNeutralStroke2, #2b2b2b);
+    background: var(--colorNeutralStroke2);
     transition: background 120ms var(--ease);
 }
 
@@ -194,32 +333,49 @@ body.is-resizing {
     user-select: none;
 }
 
+/* ---------- 资源表格 ----------
+ * 数据表是这界面的主角，按「专业工具」的规矩来：
+ *   · 行高写死 34px，行与行才有节奏；单元格左右留白同宽
+ *   · 不画竖线，只留一行一条极淡的横线；表头用一条实线压住内容
+ *   · 悬停只加 4% 白，选中用强调色 14%，勾选再叠一层
+ *   · 表头 11px 小字，不做字距拉伸（中文被 letter-spacing 拉开会散架）
+ */
 .table-wrap {
     position: relative;
     overflow: auto;
     min-width: 0;
+    background: var(--canvas);
+}
+
+/* 浅色主题下，数据表铺白（像一张纸），网格视图铺灰（像看片台）。
+   整页画布是浅灰的，这样大面积不再是一片 98% 白，卡片和行才有"浮起来"的感觉。 */
+:root[data-theme="light"] .table-wrap {
+    background: var(--surface);
+}
+
+:root[data-theme="light"] .asset-grid {
+    background: var(--canvas);
 }
 
 .grid {
     width: 100%;
     border-collapse: separate;
     border-spacing: 0;
-    font-size: 13px;
+    font-size: var(--fs-body);
 }
 
 .grid thead th {
     position: sticky;
     top: 0;
     z-index: 1;
-    padding: 9px 12px;
+    height: 32px;
+    padding: 0 var(--cell-pad);
     text-align: left;
-    font-size: 11px;
+    font-size: var(--fs-label);
     font-weight: 600;
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    color: var(--colorNeutralForeground3, #9a9a9a);
-    background: var(--colorNeutralBackground2, #1b1b1b);
-    border-bottom: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    color: var(--colorNeutralForeground3);
+    background: var(--colorNeutralBackground2);
+    border-bottom: 1px solid var(--border-strong);
     white-space: nowrap;
     user-select: none;
 }
@@ -231,42 +387,74 @@ body.is-resizing {
 }
 
 .grid thead th[data-sort]:hover {
-    color: var(--colorNeutralForeground1, #f0f0f0);
+    color: var(--colorNeutralForeground1);
 }
 
+/* 排序指示用三角而不是文字箭头：文字箭头会跟着字体基线跳，三角不会 */
 .grid thead th.is-sorted::after {
-    content: " ↓";
+    content: "▼";
+    margin-left: 4px;
+    font-size: 8px;
     color: var(--accent);
 }
 
 .grid thead th.is-sorted.is-asc::after {
-    content: " ↑";
+    content: "▲";
 }
 
 .grid tbody tr {
     cursor: default;
+    height: var(--row-h);
 }
 
 .grid tbody tr:hover {
-    background: var(--colorNeutralBackground1Hover, #232323);
+    background: rgb(255 255 255 / 4%);
+}
+
+/* 浅色主题下"加白"等于没加，改成压黑 */
+:root[data-theme="light"] .grid tbody tr:hover {
+    background: rgb(0 0 0 / 4%);
 }
 
 .grid tbody tr.is-selected {
-    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.grid tbody tr.is-selected:hover {
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
 }
 
 .grid tbody td {
-    padding: 7px 12px;
-    border-bottom: 1px solid var(--colorNeutralStroke3, #232323);
+    height: var(--row-h);
+    padding: 0 var(--cell-pad);
+    border-bottom: 1px solid var(--colorNeutralStroke3);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 320px;
 }
 
-.grid td.col-num {
+/* 数字列右对齐 + 等宽数字：一列数字要能上下对齐着读 */
+.grid td.col-num,
+.grid th.col-size,
+.grid th.col-dim {
+    text-align: right;
     font-variant-numeric: tabular-nums;
-    color: var(--colorNeutralForeground2, #d0d0d0);
+}
+
+.grid td.col-num {
+    color: var(--colorNeutralForeground2);
+}
+
+/* 数字列的单位弱化一档：扫一列大小的时候眼睛只抓数字 */
+.num-unit {
+    color: var(--colorNeutralForeground3);
+}
+
+/* 最后一列多留一点右边距：数字右对齐顶到窗口边缘会显得局促 */
+.grid th.col-dim,
+.grid td.col-dim {
+    padding-right: 18px;
 }
 
 /* ---------- 多选勾选框 ---------- */
@@ -276,7 +464,7 @@ body.is-resizing {
 .grid td.col-check {
     width: 34px;
     padding-right: 0;
-    padding-left: 12px;
+    padding-left: var(--cell-pad);
     overflow: visible;
 }
 
@@ -285,8 +473,8 @@ body.is-resizing {
     place-items: center;
     width: 16px;
     height: 16px;
-    border: 1px solid var(--border-strong, #3a4150);
-    border-radius: 4px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-sm);
     background: transparent;
     cursor: pointer;
     vertical-align: middle;
@@ -294,19 +482,19 @@ body.is-resizing {
 }
 
 .row-check:hover {
-    border-color: var(--accent, #6b8cff);
+    border-color: var(--accent);
 }
 
 /* 已勾选：实心强调色 + 对勾 */
 .row-check.is-on {
-    border-color: var(--accent, #6b8cff);
-    background: var(--accent, #6b8cff);
+    border-color: var(--accent);
+    background: var(--accent);
 }
 
 .row-check.is-on::after {
     content: "✓";
     color: #fff;
-    font-size: 11px;
+    font-size: var(--fs-label);
     line-height: 1;
 }
 
@@ -332,68 +520,54 @@ body.is-resizing {
     background: color-mix(in srgb, var(--accent) 16%, transparent);
 }
 
+/* 类型标签：中性底 + 一个色点。
+ * 以前是整块彩色胶囊（绿/橙/紫/红/蓝），一屏 20 行就是一条彩虹，
+ * 眼睛没地方落。现在颜色只留在一个 6px 的圆点上：
+ * 类型依然可识别，但不再和名字、数字抢注意力。 */
 .type-pill {
-    display: inline-block;
-    padding: 1px 8px;
-    border-radius: 999px;
-    font-size: 11px;
-    background: var(--colorNeutralBackground4, #333);
-    color: var(--colorNeutralForeground2, #d0d0d0);
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 1px 8px 1px 7px;
+    border-radius: var(--r-sm);
+    font-size: var(--fs-label);
+    line-height: 1.6;
+    color: var(--colorNeutralForeground2);
+    background: rgb(255 255 255 / 5%);
 }
 
+:root[data-theme="light"] .type-pill {
+    background: rgb(0 0 0 / 5%);
+}
+
+.type-pill::before {
+    content: "";
+    flex: none;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--pill-dot, var(--colorNeutralForeground4));
+}
+
+/* 每种类型只改色点，色相沿用原来那套语义色 */
 .type-pill--texture {
-    background: color-mix(in srgb, #7ee7c1 20%, transparent);
-    color: color-mix(in srgb, #7ee7c1 92%, #000);
-}
-
-:root[data-theme="light"] .type-pill--texture {
-    /* 浅色背景上亮色文字看不清，改成同色相压暗 + 更实的底 */
-    background: color-mix(in srgb, #7ee7c1 22%, #fff);
-    color: color-mix(in srgb, #7ee7c1 55%, #000);
+    --pill-dot: #7ee7c1;
 }
 
 .type-pill--sprite {
-    background: color-mix(in srgb, #ffc86b 20%, transparent);
-    color: color-mix(in srgb, #ffc86b 92%, #000);
-}
-
-:root[data-theme="light"] .type-pill--sprite {
-    /* 浅色背景上亮色文字看不清，改成同色相压暗 + 更实的底 */
-    background: color-mix(in srgb, #ffc86b 22%, #fff);
-    color: color-mix(in srgb, #ffc86b 55%, #000);
+    --pill-dot: #ffc86b;
 }
 
 .type-pill--mesh {
-    background: color-mix(in srgb, #b592ff 20%, transparent);
-    color: color-mix(in srgb, #b592ff 92%, #000);
-}
-
-:root[data-theme="light"] .type-pill--mesh {
-    /* 浅色背景上亮色文字看不清，改成同色相压暗 + 更实的底 */
-    background: color-mix(in srgb, #b592ff 22%, #fff);
-    color: color-mix(in srgb, #b592ff 55%, #000);
+    --pill-dot: #b592ff;
 }
 
 .type-pill--shader {
-    background: color-mix(in srgb, #ff9d9d 20%, transparent);
-    color: color-mix(in srgb, #ff9d9d 92%, #000);
-}
-
-:root[data-theme="light"] .type-pill--shader {
-    /* 浅色背景上亮色文字看不清，改成同色相压暗 + 更实的底 */
-    background: color-mix(in srgb, #ff9d9d 22%, #fff);
-    color: color-mix(in srgb, #ff9d9d 55%, #000);
+    --pill-dot: #ff9d9d;
 }
 
 .type-pill--audio {
-    background: color-mix(in srgb, #6bb6ff 20%, transparent);
-    color: color-mix(in srgb, #6bb6ff 92%, #000);
-}
-
-:root[data-theme="light"] .type-pill--audio {
-    /* 浅色背景上亮色文字看不清，改成同色相压暗 + 更实的底 */
-    background: color-mix(in srgb, #6bb6ff 22%, #fff);
-    color: color-mix(in srgb, #6bb6ff 55%, #000);
+    --pill-dot: #6bb6ff;
 }
 
 .empty {
@@ -404,7 +578,7 @@ body.is-resizing {
     align-items: center;
     justify-content: center;
     gap: 14px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
 }
 
 .empty[hidden] {
@@ -420,8 +594,8 @@ body.is-resizing {
     min-width: 0;
     overflow: hidden;
     padding: 14px;
-    border-left: 1px solid var(--colorNeutralStroke2, #2b2b2b);
-    background: var(--colorNeutralBackground2, #1b1b1b);
+    border-left: 1px solid var(--colorNeutralStroke2);
+    background: var(--colorNeutralBackground2);
 }
 
 /* 详情内容区必须能伸缩，否则 pre 只能吃到内容高度，
@@ -437,8 +611,8 @@ body.is-resizing {
 
 .detail__placeholder {
     margin: auto;
-    color: var(--colorNeutralForeground3, #9a9a9a);
-    font-size: 13px;
+    color: var(--colorNeutralForeground3);
+    font-size: var(--fs-body);
 }
 
 .detail__header {
@@ -449,29 +623,31 @@ body.is-resizing {
 }
 
 .detail__close {
-    display: none;
+    /* 常驻显示：宽屏 + 列表视图下详情是推挤式，没有这个叉就没法关掉它
+       （Esc 现在也能关，见 app.js 的全局键盘处理）。 */
+    display: block;
     margin-left: auto;
     flex: none;
     width: 26px;
     height: 26px;
     padding: 0;
     border: 1px solid transparent;
-    border-radius: 6px;
-    background: var(--colorNeutralBackground3, #141414);
-    color: var(--colorNeutralForeground3, #9a9a9a);
-    font-size: 16px;
+    border-radius: var(--r-md);
+    background: var(--colorNeutralBackground3);
+    color: var(--colorNeutralForeground3);
+    font-size: var(--fs-title);
     line-height: 1;
     cursor: pointer;
 }
 
 .detail__close:hover {
-    color: var(--colorNeutralForeground1, #f0f0f0);
-    border-color: var(--colorNeutralStroke1, #3a3a3a);
+    color: var(--colorNeutralForeground1);
+    border-color: var(--colorNeutralStroke1);
 }
 
 .detail__title {
     margin: 0;
-    font-size: 15px;
+    font-size: var(--fs-title);
     font-weight: 600;
     line-height: 1.3;
     word-break: break-all;
@@ -479,30 +655,49 @@ body.is-resizing {
 
 .detail__subtitle {
     margin: 2px 0 0;
-    font-size: 12px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    font-size: var(--fs-secondary);
+    color: var(--colorNeutralForeground3);
 }
 
 .detail__tabs {
+    position: relative;   /* 滑动胶囊的定位上下文 */
     display: flex;
     gap: 4px;
     margin-bottom: 10px;
     flex-wrap: wrap;
 }
 
+/* 滑动胶囊：垫在标签页底下，位置和宽度由 JS 写到 --tab-x / --tab-w。
+   切标签时是「滑过去」而不是这里亮一下那里亮一下，视线能跟着走。 */
+.tab-indicator {
+    position: absolute;
+    top: 0;
+    left: 0;
+    height: 100%;
+    width: var(--tab-w, 0);
+    translate: var(--tab-x, 0) 0;
+    border-radius: var(--r-pill);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    opacity: 0;
+    pointer-events: none;
+    transition: translate var(--dur-fast) var(--ease-decel), width var(--dur-fast) var(--ease-decel),
+        opacity var(--dur-quick) linear;
+}
+
 .tab-btn {
     padding: 4px 11px;
     border: 1px solid transparent;
-    border-radius: 999px;
-    background: var(--colorNeutralBackground3, #141414);
-    color: var(--colorNeutralForeground2, #d0d0d0);
+    border-radius: var(--r-pill);
+    background: var(--colorNeutralBackground3);
+    color: var(--colorNeutralForeground2);
     font: inherit;
-    font-size: 12px;
+    font-size: var(--fs-secondary);
     cursor: pointer;
 }
 
 .tab-btn:hover {
-    border-color: var(--colorNeutralStroke1, #3a3a3a);
+    border-color: var(--colorNeutralStroke1);
 }
 
 .tab-btn.is-active {
@@ -511,13 +706,26 @@ body.is-resizing {
     border-color: color-mix(in srgb, var(--accent) 45%, transparent);
 }
 
+/* 详情里的标签页有滑动胶囊垫底：选中项自己不再画背景，
+   否则会盖住胶囊、切换时又变成"瞬跳"。 */
+.detail__tabs .tab-btn {
+    position: relative;
+    z-index: 1;
+}
+
+.detail__tabs .tab-btn.is-active {
+    background: transparent;
+    border-color: transparent;
+    color: var(--accent-fg);
+}
+
 .preview-image {
     display: block;
     max-width: 100%;
     max-height: 320px;
     margin: 0 auto;
     object-fit: contain;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     /* 棋盘格背景，透明 PNG 不会被误认为白底 */
     background-color: #1a1a1a;
     background-image:
@@ -532,14 +740,14 @@ body.is-resizing {
 .preview-meta {
     margin: 8px 0 0;
     text-align: center;
-    font-size: 12px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    font-size: var(--fs-secondary);
+    color: var(--colorNeutralForeground3);
 }
 
 .props {
     width: 100%;
     border-collapse: collapse;
-    font-size: 12.5px;
+    font-size: var(--fs-secondary);
 }
 
 .props th {
@@ -547,7 +755,7 @@ body.is-resizing {
     padding: 5px 8px 5px 0;
     text-align: left;
     font-weight: 500;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
     white-space: nowrap;
     vertical-align: top;
 }
@@ -569,23 +777,23 @@ body.is-resizing {
 
 .fields__summary {
     margin: 0 0 8px;
-    font-size: 12px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    font-size: var(--fs-secondary);
+    color: var(--colorNeutralForeground3);
 }
 
 .fields__table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 12.5px;
+    font-size: var(--fs-secondary);
     font-family: Consolas, 'Cascadia Mono', monospace;
 }
 
 .fields__row {
-    border-bottom: 1px solid var(--colorNeutralStroke3, rgba(255, 255, 255, 0.06));
+    border-bottom: 1px solid var(--colorNeutralStroke3);
 }
 
 .fields__row.is-reference .fields__value {
-    color: var(--accent, #4cc2ff);
+    color: var(--accent);
 }
 
 /* 子字段默认折叠。用 hidden 属性而不是 display:none，
@@ -602,15 +810,15 @@ body.is-resizing {
     padding: 4px 8px 4px 0;
     white-space: nowrap;
     vertical-align: top;
-    color: var(--colorNeutralForeground1, #e6e8ec);
+    color: var(--colorNeutralForeground1);
 }
 
 .fields__type {
     padding: 4px 8px 4px 0;
     white-space: nowrap;
     vertical-align: top;
-    color: var(--colorNeutralForeground3, #9a9a9a);
-    font-size: 11.5px;
+    color: var(--colorNeutralForeground3);
+    font-size: var(--fs-secondary);
 }
 
 .fields__value {
@@ -626,17 +834,17 @@ body.is-resizing {
     margin-right: 2px;
     padding: 0;
     border: none;
-    border-radius: 3px;
+    border-radius: var(--r-sm);
     background: transparent;
-    color: var(--colorNeutralForeground3, #9a9a9a);
-    font-size: 10px;
+    color: var(--colorNeutralForeground3);
+    font-size: var(--fs-label);
     line-height: 16px;
     cursor: pointer;
 }
 
 .fields__toggle:hover {
-    background: var(--colorNeutralBackground1Hover, rgba(255, 255, 255, 0.06));
-    color: var(--colorNeutralForeground1, #e6e8ec);
+    background: var(--colorNeutralBackground1Hover);
+    color: var(--colorNeutralForeground1);
 }
 
 .detail__text {
@@ -645,9 +853,9 @@ body.is-resizing {
     margin: 0;
     padding: 10px;
     overflow: auto;
-    border-radius: 6px;
-    background: var(--colorNeutralBackground3, #141414);
-    border: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    border-radius: var(--r-md);
+    background: var(--colorNeutralBackground3);
+    border: 1px solid var(--colorNeutralStroke2);
     font: 12px/1.5 "Cascadia Code", "Consolas", ui-monospace, monospace;
     white-space: pre;
     tab-size: 4;
@@ -670,19 +878,19 @@ body.is-resizing {
     align-items: center;
     gap: 6px;
     width: 100%;
-    padding: 5px 8px 5px calc(8px + var(--indent));
+    padding: var(--row-y) 8px var(--row-y) calc(8px + var(--indent));
     border: 0;
     border-radius: var(--radius);
     background: transparent;
     color: inherit;
     font: inherit;
-    font-size: 13px;
+    font-size: var(--fs-body);
     text-align: left;
     cursor: pointer;
 }
 
 .tree-node__row:hover {
-    background: var(--colorNeutralBackground1Hover, #232323);
+    background: var(--colorNeutralBackground1Hover);
 }
 
 .tree-node__row.is-selected {
@@ -692,7 +900,7 @@ body.is-resizing {
 .tree-node__chevron {
     width: 14px;
     flex: none;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
     transition: rotate 120ms var(--ease);
 }
 
@@ -704,8 +912,13 @@ body.is-resizing {
     flex: none;
     display: grid;
     place-items: center;
-    width: 18px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    width: 16px;
+    color: var(--colorNeutralForeground3);
+}
+
+.tree-node__icon svg {
+    width: 16px;
+    height: 16px;
 }
 
 .tree-node__label {
@@ -716,9 +929,9 @@ body.is-resizing {
 }
 
 .tree-node__count {
-    font-size: 11px;
+    font-size: var(--fs-label);
     font-variant-numeric: tabular-nums;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
 }
 
 /* 展开/收起做高度动画。height: 0 → auto 不能过渡，这里用
@@ -762,8 +975,8 @@ body.is-resizing {
 .settings__banner {
     margin-bottom: 18px;
     padding: 10px 14px;
-    border-radius: 8px;
-    font-size: 13px;
+    border-radius: var(--r-md);
+    font-size: var(--fs-body);
     background: color-mix(in srgb, #ffc86b 14%, transparent);
     border: 1px solid color-mix(in srgb, #ffc86b 34%, transparent);
     color: var(--warn-fg);
@@ -772,18 +985,18 @@ body.is-resizing {
 .settings__group {
     margin-bottom: 22px;
     padding: 18px 20px;
-    border-radius: 10px;
-    background: var(--colorNeutralBackground2, #1b1b1b);
-    border: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    border-radius: var(--r-lg);
+    background: var(--colorNeutralBackground2);
+    border: 1px solid var(--colorNeutralStroke2);
 }
 
 .settings__group h2 {
     margin: 0 0 14px;
-    font-size: 13px;
+    font-size: var(--fs-body);
     font-weight: 600;
     letter-spacing: 0.05em;
     text-transform: uppercase;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
 }
 
 .settings__row {
@@ -792,7 +1005,7 @@ body.is-resizing {
     gap: 20px;
     align-items: center;
     padding: 9px 0;
-    border-top: 1px solid var(--colorNeutralStroke3, #232323);
+    border-top: 1px solid var(--colorNeutralStroke3);
 }
 
 .settings__row:first-of-type {
@@ -800,14 +1013,14 @@ body.is-resizing {
 }
 
 .settings__label {
-    font-size: 13px;
+    font-size: var(--fs-body);
 }
 
 .settings__hint {
     display: block;
     margin-top: 2px;
-    font-size: 11px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    font-size: var(--fs-label);
+    color: var(--colorNeutralForeground3);
 }
 
 .settings__control {
@@ -819,13 +1032,20 @@ body.is-resizing {
     min-width: 0;
 }
 
+/* 控件不要拉满整列：选项很短的输入框铺到 660px 会显得页面被扯开，
+   封一个上限，剩下的留白反而更整齐。 */
+.settings__control > * {
+    max-width: 420px;
+}
+
 .settings__control fluent-dropdown,
 .settings__control fluent-text-input {
     min-width: 260px;
 }
 
 /* 保存栏吸底。必须用不透明背景 + 上边框：
-   半透明渐变在低分辨率下会让下面的设置行透出来，看着像按钮压住了内容。 */
+   半透明渐变在低分辨率下会让下面的设置行透出来，看着像按钮压住了内容。
+   底色跟画布一致，不要用更亮的一档 —— 否则整页底部会横着一条浅色带。 */
 .settings__actions {
     position: sticky;
     bottom: 0;
@@ -834,8 +1054,8 @@ body.is-resizing {
     gap: 10px;
     margin: 0 calc(-1 * var(--settings-pad-x));
     padding: 12px var(--settings-pad-x) 16px;
-    background: var(--colorNeutralBackground3, #141414);
-    border-top: 1px solid var(--colorNeutralStroke3, #232323);
+    background: var(--canvas);
+    border-top: 1px solid var(--colorNeutralStroke3);
 }
 
 /* ---------- 日志 ---------- */
@@ -852,8 +1072,8 @@ body.is-resizing {
     align-items: center;
     gap: 12px;
     padding: 10px 16px;
-    border-bottom: 1px solid var(--colorNeutralStroke2, #2b2b2b);
-    background: var(--colorNeutralBackground2, #1b1b1b);
+    border-bottom: 1px solid var(--colorNeutralStroke2);
+    background: var(--colorNeutralBackground2);
 }
 
 .log__toolbar fluent-text-input {
@@ -872,15 +1092,15 @@ body.is-resizing {
     grid-template-columns: 62px 62px minmax(0, 1fr);
     gap: 10px;
     padding: 1px 6px;
-    border-radius: 4px;
+    border-radius: var(--r-sm);
 }
 
 .log__row:hover {
-    background: var(--colorNeutralBackground1Hover, #232323);
+    background: var(--colorNeutralBackground1Hover);
 }
 
 .log__time {
-    color: #6f6f6f;
+    color: var(--colorNeutralForeground4);
 }
 
 .log__level {
@@ -913,7 +1133,7 @@ body.is-resizing {
 .log__empty {
     padding: 24px;
     text-align: center;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
     font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
 }
 
@@ -922,9 +1142,9 @@ body.is-resizing {
 .progress-block {
     margin-top: 20px;
     padding: 14px 16px;
-    border-radius: 8px;
-    background: var(--colorNeutralBackground3, #141414);
-    border: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    border-radius: var(--r-md);
+    background: var(--colorNeutralBackground3);
+    border: 1px solid var(--colorNeutralStroke2);
 }
 
 .progress-block[hidden] {
@@ -936,8 +1156,8 @@ body.is-resizing {
     justify-content: space-between;
     gap: 12px;
     margin-bottom: 8px;
-    font-size: 12px;
-    color: var(--colorNeutralForeground2, #d0d0d0);
+    font-size: var(--fs-secondary);
+    color: var(--colorNeutralForeground2);
 }
 
 .progress-block__row span:first-child {
@@ -948,19 +1168,19 @@ body.is-resizing {
 
 #progress-percent {
     font-variant-numeric: tabular-nums;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
 }
 /* 下拉选择：settings 里的 enum 控件用原生 select（Fluent 的 fluent-dropdown 需要
    option 子元素并且交互较重，设置页用原生 select 更稳、也更好键盘操作）。 */
 .settings__select {
     min-width: 260px;
     padding: 6px 10px;
-    border-radius: 4px;
-    border: 1px solid var(--colorNeutralStroke1, #3a3a3a);
-    background: var(--colorNeutralBackground1, #212121);
+    border-radius: var(--r-sm);
+    border: 1px solid var(--colorNeutralStroke1);
+    background: var(--colorNeutralBackground1);
     color: inherit;
     font: inherit;
-    font-size: 13px;
+    font-size: var(--fs-body);
 }
 
 .settings__select:focus-visible {
@@ -1002,9 +1222,9 @@ body.is-resizing {
 .dialog {
     width: min(520px, calc(100vw - 64px));
     padding: 22px 24px 18px;
-    border-radius: 12px;
-    background: var(--colorNeutralBackground1, #212121);
-    border: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    border-radius: var(--r-lg);
+    background: var(--colorNeutralBackground1);
+    border: 1px solid var(--colorNeutralStroke2);
     box-shadow: 0 24px 64px rgb(0 0 0 / 55%);
     /* 遮罩淡入 + 对话框从 96% 放大到 100%：两层一起动才有「弹出来」的层次，
        只淡遮罩会显得对话框是凭空贴上去的。 */
@@ -1020,7 +1240,7 @@ body.is-resizing {
 
 .dialog__title {
     margin: 0 0 14px;
-    font-size: 16px;
+    font-size: var(--fs-title);
     font-weight: 600;
 }
 
@@ -1030,7 +1250,7 @@ body.is-resizing {
 
 .dialog__error {
     margin: 8px 0 0;
-    font-size: 12px;
+    font-size: var(--fs-secondary);
     color: var(--error-fg);
 }
 
@@ -1043,9 +1263,9 @@ body.is-resizing {
 
 .dialog__message {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--fs-body);
     line-height: 1.6;
-    color: var(--colorNeutralForeground2, #d0d0d0);
+    color: var(--colorNeutralForeground2);
 }
 
 .dialog--confirm {
@@ -1071,7 +1291,7 @@ body.is-resizing {
     place-items: center;
     width: 56px;
     height: 56px;
-    border-radius: 12px;
+    border-radius: var(--r-lg);
     background: color-mix(in srgb, var(--accent) 12%, transparent);
     filter: drop-shadow(0 6px 18px rgb(76 194 255 / 22%));
 }
@@ -1082,14 +1302,14 @@ body.is-resizing {
 
 .about__titles .dialog__title {
     margin: 0;
-    font-size: 18px;
+    font-size: var(--fs-dialog);
 }
 
 .about__tagline {
     margin: 3px 0 0;
-    font-size: 12px;
+    font-size: var(--fs-secondary);
     line-height: 1.45;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
 }
 
 /* 信息行：左边标签定宽，右边值可换行 */
@@ -1106,7 +1326,7 @@ body.is-resizing {
     gap: 10px;
     align-items: baseline;
     padding: 5px 0;
-    border-top: 1px solid var(--colorNeutralStroke3, #232323);
+    border-top: 1px solid var(--colorNeutralStroke3);
 }
 
 .about__row:first-child {
@@ -1114,13 +1334,13 @@ body.is-resizing {
 }
 
 .about__row dt {
-    font-size: 12px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    font-size: var(--fs-secondary);
+    color: var(--colorNeutralForeground3);
 }
 
 .about__row dd {
     margin: 0;
-    font-size: 13px;
+    font-size: var(--fs-body);
     word-break: break-word;
 }
 
@@ -1132,7 +1352,7 @@ body.is-resizing {
     background: none;
     color: var(--accent);
     font: inherit;
-    font-size: 13px;
+    font-size: var(--fs-body);
     text-align: left;
     word-break: break-all;
     cursor: pointer;
@@ -1141,7 +1361,7 @@ body.is-resizing {
 .about__link::after {
     content: "↗";
     margin-left: 3px;
-    font-size: 11px;
+    font-size: var(--fs-label);
     opacity: 0.75;
 }
 
@@ -1159,7 +1379,7 @@ body.is-resizing {
 .about__update {
     margin-top: 16px;
     padding-top: 12px;
-    border-top: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    border-top: 1px solid var(--colorNeutralStroke2);
 }
 
 .about__update-row {
@@ -1172,8 +1392,8 @@ body.is-resizing {
 .about__status {
     flex: 1;
     min-width: 0;
-    font-size: 12.5px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    font-size: var(--fs-secondary);
+    color: var(--colorNeutralForeground3);
     transition: color var(--dur-fast) var(--ease);
 }
 
@@ -1192,13 +1412,13 @@ body.is-resizing {
 
 .about__notes {
     margin-top: 8px;
-    font-size: 12px;
-    color: var(--colorNeutralForeground2, #d6d6d6);
+    font-size: var(--fs-secondary);
+    color: var(--colorNeutralForeground2);
 }
 
 .about__notes summary {
     cursor: pointer;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
 }
 
 .about__notes-body {
@@ -1206,9 +1426,9 @@ body.is-resizing {
     max-height: 160px;
     overflow: auto;
     padding: 8px 10px;
-    border-radius: 6px;
-    border: 1px solid var(--colorNeutralStroke3, #232323);
-    background: var(--colorNeutralBackground2, #1a1a1a);
+    border-radius: var(--r-md);
+    border: 1px solid var(--colorNeutralStroke3);
+    background: var(--colorNeutralBackground2);
     font: 12px/1.55 "Cascadia Code", "Consolas", ui-monospace, monospace;
     white-space: pre-wrap;
     word-break: break-word;
@@ -1216,8 +1436,8 @@ body.is-resizing {
 
 .about__auto {
     margin-top: 10px;
-    font-size: 12px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    font-size: var(--fs-secondary);
+    color: var(--colorNeutralForeground3);
 }
 
 /* 「看全文」弹窗：大号只读弹窗。配置表动辄几千行，宽度和高度都要给够。 */
@@ -1246,8 +1466,8 @@ body.is-resizing {
 
 .dialog__viewer-meta {
     margin: 4px 0 10px;
-    font-size: 12px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    font-size: var(--fs-secondary);
+    color: var(--colorNeutralForeground3);
 }
 
 .dialog__viewer-body {
@@ -1255,9 +1475,9 @@ body.is-resizing {
     min-height: 0;
     overflow: auto;
     padding: 8px 4px;
-    border: 1px solid var(--colorNeutralStroke2, #2b2b2b);
-    border-radius: 8px;
-    background: var(--colorNeutralBackground2, #1a1a1a);
+    border: 1px solid var(--colorNeutralStroke2);
+    border-radius: var(--r-md);
+    background: var(--colorNeutralBackground2);
     font: 12px/1.6 "Cascadia Code", "Consolas", ui-monospace, monospace;
 }
 
@@ -1269,14 +1489,14 @@ body.is-resizing {
 }
 
 .dialog__viewer-line:hover {
-    background: var(--colorNeutralBackground1Hover, #232323);
+    background: var(--colorNeutralBackground1Hover);
 }
 
 .dialog__viewer-gutter {
     flex: none;
     min-width: 4ch;
     text-align: right;
-    color: var(--colorNeutralForeground4, #6f6f6f);
+    color: var(--colorNeutralForeground4);
     user-select: none;
     font-variant-numeric: tabular-nums;
 }
@@ -1288,7 +1508,7 @@ body.is-resizing {
 
 .dialog__viewer-code mark {
     padding: 0 1px;
-    border-radius: 2px;
+    border-radius: var(--r-sm);
     background: rgb(255 214 0 / 32%);
     color: inherit;
 }
@@ -1305,18 +1525,18 @@ body.is-resizing {
 .content-hit__view {
     flex: none;
     padding: 1px 8px;
-    border: 1px solid var(--border, #2c313a);
-    border-radius: 999px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-pill);
     background: transparent;
-    color: var(--text-muted, #9aa0aa);
+    color: var(--text-muted);
     font: inherit;
-    font-size: 11px;
+    font-size: var(--fs-label);
     cursor: pointer;
 }
 
 .content-hit__view:hover {
-    border-color: var(--accent, #6b8cff);
-    color: var(--accent, #8aa4ff);
+    border-color: var(--accent);
+    color: var(--accent);
 }
 
 .card .field {
@@ -1343,12 +1563,12 @@ body.is-resizing {
 
 .lang-switch {
     padding: 3px 9px;
-    border-radius: 999px;
-    border: 1px solid var(--colorNeutralStroke2, #2b2b2b);
-    background: var(--colorNeutralBackground3, #141414);
-    color: var(--colorNeutralForeground2, #d0d0d0);
+    border-radius: var(--r-pill);
+    border: 1px solid var(--colorNeutralStroke2);
+    background: var(--colorNeutralBackground3);
+    color: var(--colorNeutralForeground2);
     font: inherit;
-    font-size: 11.5px;
+    font-size: var(--fs-secondary);
     cursor: pointer;
     flex: none;
     transition: border-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease),
@@ -1360,16 +1580,16 @@ body.is-resizing {
 }
 
 .lang-switch:hover {
-    border-color: var(--colorNeutralStroke1, #3a3a3a);
-    color: var(--colorNeutralForeground1, #f0f0f0);
+    border-color: var(--colorNeutralStroke1);
+    color: var(--colorNeutralForeground1);
 }
 
 .panel__hint {
     margin: 0;
     padding: 0 8px;
-    font-size: 12.5px;
+    font-size: var(--fs-secondary);
     line-height: 1.5;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
 }
 
 /* ---------- 侧栏信息卡 ----------
@@ -1390,11 +1610,11 @@ body.is-resizing {
 
 .side-info__section-title {
     margin: 0;
-    font-size: 10.5px;
+    font-size: var(--fs-label);
     font-weight: 600;
     letter-spacing: 0.07em;
     text-transform: uppercase;
-    color: var(--colorNeutralForeground4, #7a7a7a);
+    color: var(--colorNeutralForeground4);
 }
 
 .side-facts {
@@ -1418,20 +1638,20 @@ body.is-resizing {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: 12px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    font-size: var(--fs-secondary);
+    color: var(--colorNeutralForeground3);
 }
 
 .side-facts dd {
     flex: none;
     margin: 0;
-    font-size: 12px;
+    font-size: var(--fs-secondary);
     font-variant-numeric: tabular-nums;
-    color: var(--colorNeutralForeground1, #f0f0f0);
+    color: var(--colorNeutralForeground1);
 }
 
 .side-facts dd.is-muted {
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
 }
 
 .side-facts dd.is-warn {
@@ -1450,7 +1670,7 @@ body.is-resizing {
     white-space: nowrap;
     direction: rtl;
     text-align: left;
-    color: var(--colorNeutralForeground2, #d0d0d0);
+    color: var(--colorNeutralForeground2);
 }
 
 /* 侧栏里的小标签（例如锁定状态） */
@@ -1460,10 +1680,10 @@ body.is-resizing {
     gap: 5px;
     align-self: flex-start;
     padding: 2px 8px;
-    border-radius: 999px;
-    font-size: 11px;
-    background: var(--colorNeutralBackground4, #333);
-    color: var(--colorNeutralForeground2, #d0d0d0);
+    border-radius: var(--r-pill);
+    font-size: var(--fs-label);
+    background: var(--colorNeutralBackground4);
+    color: var(--colorNeutralForeground2);
 }
 
 .side-tag.is-warn {
@@ -1479,19 +1699,19 @@ body.is-resizing {
 .side-note {
     margin: 0;
     padding: 8px 10px;
-    border-radius: 6px;
-    font-size: 11.5px;
+    border-radius: var(--r-md);
+    font-size: var(--fs-secondary);
     line-height: 1.55;
-    color: var(--colorNeutralForeground3, #9a9a9a);
-    background: var(--colorNeutralBackground3, #141414);
-    border: 1px solid var(--colorNeutralStroke3, #232323);
+    color: var(--colorNeutralForeground3);
+    background: var(--colorNeutralBackground3);
+    border: 1px solid var(--colorNeutralStroke3);
 }
 
 /* 类列表下方的汇总块，加一条分隔线跟列表分开 */
 .side-info--footer {
     margin-top: 10px;
     padding-top: 10px;
-    border-top: 1px solid var(--colorNeutralStroke3, #232323);
+    border-top: 1px solid var(--colorNeutralStroke3);
 }
 
 /* 设置：枚举控件 + 选中项说明 */
@@ -1506,16 +1726,16 @@ body.is-resizing {
 
 .settings__option-desc {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--fs-secondary);
     line-height: 1.5;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
     /* 说明文字换行而不是撑破布局 */
     overflow-wrap: anywhere;
 }
 
 .settings__name {
     display: block;
-    font-size: 13px;
+    font-size: var(--fs-body);
 }
 
 /* 动效强度：三段开关（跟随系统 / 始终播放 / 关闭）。
@@ -1524,26 +1744,26 @@ body.is-resizing {
     display: inline-flex;
     gap: 2px;
     padding: 2px;
-    border-radius: 8px;
-    border: 1px solid var(--colorNeutralStroke2, #2b2b2b);
-    background: var(--surface-alt, rgb(255 255 255 / 6%));
+    border-radius: var(--r-md);
+    border: 1px solid var(--colorNeutralStroke2);
+    background: var(--surface-alt);
 }
 
 .motion-switch__btn {
     padding: 4px 12px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     background: transparent;
-    color: var(--text-muted, #9aa0aa);
+    color: var(--text-muted);
     font: inherit;
-    font-size: 12px;
+    font-size: var(--fs-secondary);
     cursor: pointer;
     transition: background var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease),
         scale var(--dur-quick) var(--ease);
 }
 
 .motion-switch__btn:hover {
-    color: var(--text, #e6e8ec);
+    color: var(--text);
 }
 
 .motion-switch__btn:active {
@@ -1551,8 +1771,8 @@ body.is-resizing {
 }
 
 .motion-switch__btn.is-active {
-    background: var(--accent-soft, rgb(96 132 255 / 26%));
-    color: var(--accent, #6b8cff);
+    background: var(--accent-soft);
+    color: var(--accent);
 }
 
 /* 导出页：输入框与「浏览」按钮同一行 */
@@ -1580,7 +1800,7 @@ body.is-resizing {
     gap: 8px;
     margin-top: 12px;
     cursor: pointer;
-    font-size: 13px;
+    font-size: var(--fs-body);
     user-select: none;
 }
 
@@ -1662,9 +1882,9 @@ body.is-resizing {
         inset: auto 0 0 0;
         height: min(60%, 420px);
         z-index: 5;
-        border-top: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+        border-top: 1px solid var(--colorNeutralStroke2);
         box-shadow: 0 -12px 32px rgb(0 0 0 / 45%);
-        background: var(--colorNeutralBackground2, #1b1b1b);
+        background: var(--colorNeutralBackground2);
     }
 
     .split.has-selection .detail__close {
@@ -1694,7 +1914,7 @@ body.is-resizing {
     }
 
     .rail__item span:last-child {
-        font-size: 10px;
+        font-size: var(--fs-label);
     }
 
     .welcome {
@@ -1726,7 +1946,7 @@ body.is-resizing {
 
     .welcome__lead {
         margin-bottom: 18px;
-        font-size: 13.5px;
+        font-size: var(--fs-body);
     }
 
         .welcome__facts {
@@ -1791,7 +2011,7 @@ fluent-checkbox {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    font-size: 12.5px;
+    font-size: var(--fs-secondary);
 }
 
 .tree__list {
@@ -1809,11 +2029,11 @@ fluent-checkbox {
     align-items: center;
     gap: 4px;
     padding: 2px 0;
-    border-radius: 3px;
+    border-radius: var(--r-sm);
 }
 
 .tree__row:hover {
-    background: var(--colorNeutralBackground1Hover, rgba(255, 255, 255, 0.05));
+    background: var(--colorNeutralBackground1Hover);
 }
 
 .tree__toggle {
@@ -1822,10 +2042,10 @@ fluent-checkbox {
     height: 14px;
     padding: 0;
     border: none;
-    border-radius: 3px;
+    border-radius: var(--r-sm);
     background: transparent;
-    color: var(--colorNeutralForeground3, #9a9a9a);
-    font-size: 9px;
+    color: var(--colorNeutralForeground3);
+    font-size: var(--fs-label);
     line-height: 14px;
     cursor: pointer;
 }
@@ -1835,22 +2055,22 @@ fluent-checkbox {
 }
 
 .tree__name {
-    color: var(--colorNeutralForeground1, #e6e8ec);
+    color: var(--colorNeutralForeground1);
     white-space: nowrap;
 }
 
 .tree__comp {
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
     white-space: nowrap;
 }
 
 .tree__tag {
     margin-left: 4px;
     padding: 0 5px;
-    border-radius: 8px;
-    background: var(--colorNeutralBackground3, rgba(255, 255, 255, 0.06));
-    color: var(--colorNeutralForeground3, #9a9a9a);
-    font-size: 10.5px;
+    border-radius: var(--r-md);
+    background: var(--colorNeutralBackground3);
+    color: var(--colorNeutralForeground3);
+    font-size: var(--fs-label);
 }
 /* ---- 字段过滤框 ---- */
 
@@ -1858,23 +2078,23 @@ fluent-checkbox {
     width: 100%;
     margin-bottom: 8px;
     padding: 6px 8px;
-    border: 1px solid var(--colorNeutralStroke1, rgba(255, 255, 255, 0.12));
-    border-radius: 4px;
-    background: var(--colorNeutralBackground1, #1d2027);
-    color: var(--colorNeutralForeground1, #e6e8ec);
-    font-size: 12.5px;
+    border: 1px solid var(--colorNeutralStroke1);
+    border-radius: var(--r-sm);
+    background: var(--colorNeutralBackground1);
+    color: var(--colorNeutralForeground1);
+    font-size: var(--fs-secondary);
     font-family: inherit;
 }
 
 .fields__filter:focus {
     outline: none;
-    border-color: var(--accent, #4cc2ff);
+    border-color: var(--accent);
 }
 
 .fields__empty {
     padding: 12px 0;
-    color: var(--colorNeutralForeground3, #9a9a9a);
-    font-size: 12.5px;
+    color: var(--colorNeutralForeground3);
+    font-size: var(--fs-secondary);
 }
 
 /* ---- 树节点可点击 ---- */
@@ -1884,7 +2104,7 @@ fluent-checkbox {
 }
 
 .tree__link:hover {
-    color: var(--accent, #4cc2ff);
+    color: var(--accent);
     text-decoration: underline;
 }
 
@@ -1894,9 +2114,9 @@ fluent-checkbox {
 .health {
     margin-top: 14px;
     padding: 12px 14px;
-    border: 1px solid var(--colorNeutralStroke1, rgba(255, 255, 255, 0.12));
-    border-radius: 6px;
-    background: var(--colorNeutralBackground2, #232833);
+    border: 1px solid var(--colorNeutralStroke1);
+    border-radius: var(--r-md);
+    background: var(--colorNeutralBackground2);
 }
 
 .health__head {
@@ -1908,13 +2128,13 @@ fluent-checkbox {
 
 .health__title {
     font-weight: 600;
-    font-size: 13px;
+    font-size: var(--fs-body);
 }
 
 .health__stats {
     margin-bottom: 10px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
-    font-size: 12px;
+    color: var(--colorNeutralForeground3);
+    font-size: var(--fs-secondary);
 }
 
 .health__issues {
@@ -1926,9 +2146,9 @@ fluent-checkbox {
 .health__issue {
     padding: 8px 10px;
     margin-bottom: 6px;
-    border-left: 3px solid var(--colorNeutralStroke1, rgba(255, 255, 255, 0.12));
-    border-radius: 4px;
-    background: var(--colorNeutralBackground1, #1d2027);
+    border-left: 3px solid var(--colorNeutralStroke1);
+    border-radius: var(--r-sm);
+    background: var(--colorNeutralBackground1);
 }
 
 .health__issue--ok {
@@ -1944,15 +2164,15 @@ fluent-checkbox {
 }
 
 .health__issue-title {
-    font-size: 12.5px;
+    font-size: var(--fs-secondary);
     font-weight: 600;
     margin-bottom: 3px;
 }
 
 .health__issue-detail {
-    font-size: 12px;
+    font-size: var(--fs-secondary);
     line-height: 1.5;
-    color: var(--colorNeutralForeground2, #c5c9d3);
+    color: var(--colorNeutralForeground2);
 }
 /* ---------- 继续加载 / 无限滚动 ---------- */
 
@@ -1964,15 +2184,15 @@ fluent-checkbox {
 
 
 .load-more__done {
-    font-size: 12px;
-    color: var(--text-muted, #9aa0aa);
+    font-size: var(--fs-secondary);
+    color: var(--text-muted);
 }
 /* 加载中的转圈：纯 CSS，和系统的进度指示器观感一致 */
 .spinner {
     width: 14px;
     height: 14px;
-    border: 2px solid var(--border-strong, #3a4150);
-    border-top-color: var(--accent, #6b8cff);
+    border: 2px solid var(--border-strong);
+    border-top-color: var(--accent);
     border-radius: 50%;
     animation: spinner-turn 700ms linear infinite;
     flex: none;
@@ -1987,7 +2207,7 @@ fluent-checkbox {
 @media (prefers-reduced-motion: reduce) {
     :root:not([data-motion="full"]) .spinner {
         animation: none;
-        border-top-color: var(--border-strong, #3a4150);
+        border-top-color: var(--border-strong);
     }
 }
 
@@ -1995,8 +2215,8 @@ fluent-checkbox {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    font-size: 12px;
-    color: var(--text-muted, #9aa0aa);
+    font-size: var(--fs-secondary);
+    color: var(--text-muted);
 }
 /* ---------------------------------------------------------------- 列宽拖动 */
 
@@ -2011,6 +2231,12 @@ fluent-checkbox {
     z-index: 2;
     /* 触摸屏上也能拖，否则会被滚动抢走 */
     touch-action: none;
+}
+
+/* 最后一列的把手里侧对齐：默认 right:-3px 会把表格撑宽 3px，
+   于是表格区永远挂着一条横向滚动条。 */
+.grid thead th:last-child .col-resizer {
+    right: 0;
 }
 
 .col-resizer::after {
@@ -2031,7 +2257,7 @@ fluent-checkbox {
 
 .grid thead th:hover .col-resizer::after,
 .col-resizer:hover::after {
-    background: var(--accent, #6b8cff);
+    background: var(--accent);
 }
 
 /* 拖动期间列宽固定，否则浏览器按内容重新分配，拖出来的宽度不生效 */

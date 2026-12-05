@@ -296,7 +296,8 @@ internal sealed partial class OperationService : ILogger
 				OutputPath: null,
 				Error: null,
 				StartedAt: DateTime.Now.ToString("O"),
-				FinishedAt: null);
+				FinishedAt: null,
+				Stage: "starting");
 		}
 
 		_ = Task.Run(() =>
@@ -333,6 +334,7 @@ internal sealed partial class OperationService : ILogger
 					Error = error,
 					OutputPath = outputPath ?? _current.OutputPath,
 					FinishedAt = DateTime.Now.ToString("O"),
+					Stage = state == "done" ? "done" : _current.Stage,
 				};
 			}
 		}
@@ -369,6 +371,7 @@ internal sealed partial class OperationService : ILogger
 						{
 							Percent = Math.Clamp(done * 100.0 / total, 0, 99),
 							Message = message,
+							Stage = "exporting",
 						};
 					}
 				}
@@ -380,7 +383,7 @@ internal sealed partial class OperationService : ILogger
 			// Finished processing assets」这几行，各阶段的耗时分布很不均匀。
 			if (category == LogCategory.Import || category == LogCategory.Processing)
 			{
-				double? stage = ImportStagePercent(category, message);
+				(double Percent, string Stage)? stage = ImportProgress(category, message);
 				if (stage is null)
 				{
 					return;
@@ -390,59 +393,61 @@ internal sealed partial class OperationService : ILogger
 					if (_current is { Kind: "load", State: "running" })
 					{
 						// 进度只增不减，避免某个阶段的日志顺序抖动让进度条倒退。
-						double next = Math.Clamp(stage.Value, _current.Percent, 99);
-						_current = _current with { Percent = next, Message = message };
+						double next = Math.Clamp(stage.Value.Percent, _current.Percent, 99);
+						_current = _current with
+						{
+							Percent = next,
+							Message = message,
+							Stage = stage.Value.Stage,
+						};
 					}
 				}
 			}
 		}
 
 		/// <summary>
-		/// 把导入阶段的日志行折算成百分比。
+		/// 把导入阶段的日志行折算成百分比 + 一个稳定的阶段键（给界面翻成本地化文案）。
 		///
 		/// <para>权重来自实测：读取与解包通常占大头（尤其 IL2Cpp 游戏），处理阶段次之，
 		/// 收尾很快。日志匹配不到就返回 null，让上一次的进度保持不变。</para>
 		/// </summary>
-		private static double? ImportStagePercent(LogCategory category, string message)
+		private static (double Percent, string Stage)? ImportProgress(LogCategory category, string message)
 		{
 			if (category == LogCategory.Import)
 			{
-				if (message.Contains("Collecting game files", StringComparison.Ordinal))
+				if (message.Contains("Collecting game files", StringComparison.Ordinal)
+					|| message.Contains("Collecting Streaming Assets", StringComparison.Ordinal))
 				{
-					return 2;
-				}
-				if (message.Contains("Collecting Streaming Assets", StringComparison.Ordinal))
-				{
-					return 6;
+					return (4, "scan");
 				}
 				if (message.Contains("Attempting to read files", StringComparison.Ordinal)
 					|| message.Contains("game structure has been found", StringComparison.Ordinal))
 				{
-					return 10;
+					return (10, "scan");
 				}
 				if (message.Contains("scripting backend", StringComparison.Ordinal)
 					|| message.Contains("found Unity version", StringComparison.Ordinal)
 					|| message.Contains("assemblies", StringComparison.Ordinal))
 				{
-					return 25;
+					return (25, "assemblies");
 				}
 				if (message.Contains("Finished reading files", StringComparison.Ordinal))
 				{
-					return 55;
+					return (55, "files");
 				}
 				return null;
 			}
 
-			// Processing：这些行是固定顺序的，逐个抬一档。
-			if (message.Contains("Processing loaded assets", StringComparison.Ordinal)) return 58;
-			if (message.Contains("Main Asset Pairing", StringComparison.Ordinal)) return 66;
-			if (message.Contains("Scene Definitions", StringComparison.Ordinal)) return 72;
-			if (message.Contains("AnimatorController Assets", StringComparison.Ordinal)) return 78;
-			if (message.Contains("AudioMixer Assets", StringComparison.Ordinal)) return 83;
-			if (message.Contains("Scriptable Object Groups", StringComparison.Ordinal)) return 87;
-			if (message.Contains("Editor Format Conversion", StringComparison.Ordinal)) return 91;
-			if (message.Contains("Lighting Data Assets", StringComparison.Ordinal)) return 95;
-			if (message.Contains("Finished processing assets", StringComparison.Ordinal)) return 99;
+			// Processing：这些行是固定顺序的，逐个抬一档，阶段统一算「处理资源」。
+			if (message.Contains("Processing loaded assets", StringComparison.Ordinal)) return (58, "processing");
+			if (message.Contains("Main Asset Pairing", StringComparison.Ordinal)) return (66, "processing");
+			if (message.Contains("Scene Definitions", StringComparison.Ordinal)) return (72, "processing");
+			if (message.Contains("AnimatorController Assets", StringComparison.Ordinal)) return (78, "processing");
+			if (message.Contains("AudioMixer Assets", StringComparison.Ordinal)) return (83, "processing");
+			if (message.Contains("Scriptable Object Groups", StringComparison.Ordinal)) return (87, "processing");
+			if (message.Contains("Editor Format Conversion", StringComparison.Ordinal)) return (91, "processing");
+			if (message.Contains("Lighting Data Assets", StringComparison.Ordinal)) return (95, "processing");
+			if (message.Contains("Finished processing assets", StringComparison.Ordinal)) return (99, "processing");
 			return null;
 		}
 

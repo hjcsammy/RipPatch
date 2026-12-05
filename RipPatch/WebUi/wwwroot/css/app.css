@@ -5,7 +5,37 @@
     --rail-width: 76px;
     --panel-width: 248px;
     --titlebar-height: 44px;
-    --radius: 6px;
+
+    /* ---------- 视觉规格 ----------
+     * 字号、圆角、密度全站只认这几档，新写样式从这里取，不要再现编数值。
+     * 之前散着 14 种字号 / 10 种圆角，是界面看起来"哪里不对"的主因：
+     * 每块 CSS 都在各自微调，整体就没有节奏。
+     *
+     *   字号  11 标签/表头 · 12 次要 · 13 数据 · 14 界面默认 · 16 区块标题 · 18 对话框 · 20 展示
+     *   圆角  4 小控件 · 8 卡片/输入框 · 12 对话框 · 999 胶囊
+     *   间距  只用 4 的倍数
+     */
+    --fs-label: 11px;
+    --fs-secondary: 12px;
+    --fs-body: 13px;
+    --fs-ui: 14px;
+    --fs-title: 16px;
+    --fs-dialog: 18px;
+    --fs-display: 20px;
+
+    --r-sm: 4px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --r-pill: 999px;
+    /* 旧名保留：历史样式里到处在用 var(--radius)，统一到中档圆角 */
+    --radius: 8px;
+
+    /* 表格密度：行高写死，行与行才有节奏；单元格左右留白同宽。
+       三档由设置页切换（见下面的 data-density），--row-y 给树形/列表行用。 */
+    --row-h: 34px;
+    --cell-pad: 10px;
+    --row-y: 5px;
+
     --accent: #4cc2ff;
     --accent-strong: #0078d4;
 
@@ -26,6 +56,20 @@
     --dur-slow: 320ms;
 }
 
+/* ---------- 密度 ----------
+ * 数据型工具里，"能一屏看多少行"比动画重要得多，所以做成可选：
+ * 紧凑 30px / 标准 34px / 舒适 40px。只改这两个变量，别的地方不用动。
+ */
+:root[data-density="compact"] {
+    --row-h: 30px;
+    --row-y: 3px;
+}
+
+:root[data-density="comfortable"] {
+    --row-h: 40px;
+    --row-y: 8px;
+}
+
 /* ---------- 主题 ----------
  * 颜色全部走 Fluent 的设计 token（--colorNeutral*）。切换主题只改 <html data-theme>，
  * 这里覆盖这些 token 的取值；Fluent 组件自己读的是同一套 token，所以会跟着变。
@@ -44,15 +88,15 @@
     --colorNeutralBackground1Hover: #f5f5f5;
     --colorNeutralBackground1Pressed: #e0e0e0;
     --colorNeutralBackground1Selected: #ebebeb;
-    --colorNeutralBackground2: #fafafa;
-    --colorNeutralBackground3: #f2f2f2;
-    --colorNeutralBackground4: #ebebeb;
-    --colorNeutralBackground5: #e0e0e0;
-    --colorNeutralBackground6: #d6d6d6;
+    --colorNeutralBackground2: #f4f4f4;
+    --colorNeutralBackground3: #e9e9e9;
+    --colorNeutralBackground4: #dedede;
+    --colorNeutralBackground5: #d2d2d2;
+    --colorNeutralBackground6: #c6c6c6;
     --colorNeutralBackgroundDisabled: #f0f0f0;
     --colorNeutralBackgroundInverted: #1b1b1b;
 
-    --colorNeutralForeground1: #1b1b1b;
+    --colorNeutralForeground1: #242424;
     --colorNeutralForeground1Hover: #000000;
     --colorNeutralForeground1Pressed: #2b2b2b;
     --colorNeutralForeground1Static: #1b1b1b;
@@ -78,11 +122,11 @@
     --colorNeutralForegroundOnBrand: #ffffff;
     --colorNeutralForegroundStaticInverted: #ffffff;
 
-    --colorNeutralStroke1: #d1d1d1;
+    --colorNeutralStroke1: #cfcfcf;
     --colorNeutralStroke1Hover: #bdbdbd;
     --colorNeutralStroke1Pressed: #a8a8a8;
-    --colorNeutralStroke2: #e0e0e0;
-    --colorNeutralStroke3: #f0f0f0;
+    --colorNeutralStroke2: #dcdcdc;
+    --colorNeutralStroke3: #e8e8e8;
     --colorNeutralStrokeAccessible: #616161;
     --colorNeutralStrokeAccessibleHover: #424242;
     --colorNeutralStrokeAccessiblePressed: #4e4e4e;
@@ -92,15 +136,23 @@
     --colorNeutralShadowAmbient: rgb(0 0 0 / 12%);
     --colorNeutralShadowKey: rgb(0 0 0 / 14%);
 
-    /* 本项目自定义的次要色 */
-    --surface: #ffffff;
+    /* 本项目自定义的次要色 —— 全部由上面的中性色派生。
+       以前这里是另一套手挑的色（深色下偏蓝灰），于是同一个界面里
+       "Fluent 组件的中性灰" 和 "卡片/表格的蓝灰" 两套暗色并存，
+       看着就是说不出的别扭。现在只有一套，改色只改 --colorNeutral*。 */
+    --canvas: var(--colorNeutralBackground3);   /* 主内容区底色 */
+    --surface: var(--colorNeutralBackground1);  /* 卡片 / 输入框 */
     --surface-alt: rgb(0 0 0 / 4%);
-    --surface-raised: #f5f5f5;
-    --border: #e0e0e0;
-    --border-strong: #c7c7c7;
-    --text: #1b1b1b;
-    --text-muted: #5c5c5c;
-    --text-dim: #8a8a8a;
+    --surface-raised: var(--colorNeutralBackground2);
+    --border: var(--colorNeutralStroke2);
+    --border-strong: var(--colorNeutralStroke1);
+    --text: var(--colorNeutralForeground1);
+    --text-muted: var(--colorNeutralForeground3);
+    --text-dim: var(--colorNeutralForeground4);
+    /* 缩略图棋盘格（透明图能看出透明区），跟主题走。
+       浅色下不能用纯白：整屏缩略图会变成一片白墙，中间调全没了。 */
+    --checker-bg: #f1f1f1;
+    --checker-alt: #dfdfdf;
     --accent: #0f6cbd;
     --accent-strong: #005a9e;
     --accent-soft: rgb(15 108 189 / 14%);
@@ -174,15 +226,21 @@
     --colorNeutralShadowAmbient: rgb(0 0 0 / 32%);
     --colorNeutralShadowKey: rgb(0 0 0 / 40%);
 
-    /* 本项目自定义的次要色 */
-    --surface: #1d2027;
+    /* 本项目自定义的次要色 —— 全部由上面的中性色派生，和 Fluent 组件共用一套色板。
+       深色下主内容区比侧栏更暗（画布在最底层），面板和卡片浮在上面一层，
+       层级靠"亮度差"表达，而不是靠蓝灰色偏。 */
+    --canvas: var(--colorNeutralBackground1);
+    --surface: var(--colorNeutralBackground2);
     --surface-alt: rgb(255 255 255 / 6%);
-    --surface-raised: #232833;
-    --border: #2c313a;
-    --border-strong: #3a4150;
-    --text: #e6e8ec;
-    --text-muted: #9aa0aa;
-    --text-dim: #6b7280;
+    --surface-raised: var(--colorNeutralBackground3);
+    --border: var(--colorNeutralStroke2);
+    --border-strong: var(--colorNeutralStroke1);
+    --text: var(--colorNeutralForeground1);
+    --text-muted: var(--colorNeutralForeground3);
+    --text-dim: var(--colorNeutralForeground4);
+    /* 棋盘格用深灰而不是纯黑：缩略图大多偏暗，纯黑底会吃掉图的边缘 */
+    --checker-bg: #17191d;
+    --checker-alt: #202329;
     --accent: #4cc2ff;
     --accent-strong: #0078d4;
     --accent-soft: rgb(76 194 255 / 18%);
@@ -254,6 +312,19 @@
     box-sizing: border-box;
 }
 
+/* ---------- 键盘焦点 ----------
+ * 导航、图标按钮、标签页、树行、芯片这些都是自绘的 <button>，
+ * 浏览器默认轮廓在暗色底上几乎看不见，键盘用户等于闭着眼走路。
+ * 统一成 2px 强调色 + 2px 留白（outline 会跟着 border-radius 走）。
+ * Fluent 自己的组件不是 <button>，它们有自己的焦点环，不受影响。
+ */
+button:focus-visible,
+[role="button"]:focus-visible,
+a:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+}
+
 html,
 body {
     height: 100%;
@@ -262,9 +333,12 @@ body {
 }
 
 body {
-    font: 14px/1.45 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
-    background: var(--colorNeutralBackground3, #141414);
-    color: var(--colorNeutralForeground1, #f0f0f0);
+    font-family: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size: var(--fs-ui);
+    line-height: 1.45;
+    /* 画布色：深色下比侧栏更暗，浅色下是一片浅灰，卡片浮在上面 */
+    background: var(--canvas);
+    color: var(--colorNeutralForeground1);
     -webkit-font-smoothing: antialiased;
     user-select: none;
 }
@@ -296,8 +370,8 @@ code,
     align-items: center;
     gap: 12px;
     padding: 0 12px;
-    background: var(--colorNeutralBackground2, #1b1b1b);
-    border-bottom: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    background: var(--colorNeutralBackground2);
+    border-bottom: 1px solid var(--colorNeutralStroke2);
 }
 
 .titlebar__brand {
@@ -312,7 +386,7 @@ code,
     place-items: center;
     width: 24px;
     height: 24px;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     background: linear-gradient(135deg, #4cc2ff, #0078d4);
     color: #06131f;
 }
@@ -324,17 +398,17 @@ code,
 
 .titlebar__env {
     padding: 1px 7px;
-    border-radius: 999px;
-    font-size: 11px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
-    background: var(--colorNeutralBackground3, #141414);
-    border: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    border-radius: var(--r-pill);
+    font-size: var(--fs-label);
+    color: var(--colorNeutralForeground3);
+    background: var(--colorNeutralBackground3);
+    border: 1px solid var(--colorNeutralStroke2);
 }
 
 .titlebar__status {
     margin-left: auto;
-    font-size: 12px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    font-size: var(--fs-secondary);
+    color: var(--colorNeutralForeground3);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -344,6 +418,14 @@ code,
 .titlebar__progress {
     flex: 1;
     max-width: 260px;
+    /* 2px 的条在 44px 高的标题栏里要垂直居中，否则会贴在顶边像一条杂线 */
+    align-self: center;
+}
+
+/* 没在跑的时候不占位：由 JS 切 hidden（这个组件本身没有 visible 属性，
+   以前写 visible="false" 是无效的，进度条会一直挂一条空槽）。 */
+fluent-progress-bar[hidden] {
+    display: none;
 }
 
 /* ---------- 左侧导航 ---------- */
@@ -361,8 +443,8 @@ code,
     align-items: stretch;
     gap: 2px;
     padding: 6px 6px 10px;
-    background: var(--colorNeutralBackground2, #1b1b1b);
-    border-right: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    background: var(--colorNeutralBackground2);
+    border-right: 1px solid var(--colorNeutralStroke2);
 }
 
 .rail__item {
@@ -374,9 +456,9 @@ code,
     border: 0;
     border-radius: var(--radius);
     background: transparent;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
     font: inherit;
-    font-size: 11px;
+    font-size: var(--fs-label);
     cursor: pointer;
     transition: background var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease),
         scale var(--dur-quick) var(--ease);
@@ -388,15 +470,15 @@ code,
 }
 
 .rail__item:hover {
-    background: var(--colorNeutralBackground1Hover, #262626);
-    color: var(--colorNeutralForeground1, #f0f0f0);
+    background: var(--colorNeutralBackground1Hover);
+    color: var(--colorNeutralForeground1);
 }
 
 .rail__item.is-active {
     /* 选中态用左侧竖条 + 品牌色，比整块高亮更克制 */
     position: relative;
     color: var(--accent);
-    background: var(--colorNeutralBackground1Selected, #2a2a2a);
+    background: var(--colorNeutralBackground1Selected);
 }
 
 .rail__item.is-active::before {
@@ -445,7 +527,7 @@ code,
     border-radius: 50%;
     background: var(--accent);
     /* 描一圈底栏色，避免和图标糊成一团 */
-    box-shadow: 0 0 0 2px var(--colorNeutralBackground2, #1b1b1b);
+    box-shadow: 0 0 0 2px var(--colorNeutralBackground2);
     animation: badge-pop var(--dur-base) var(--ease-decel);
 }
 
@@ -465,14 +547,14 @@ code,
 
 .rail__item:disabled:hover {
     background: transparent;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
 }
 
 /* 导入入口固定在顶部：它和其它视图不同级，用一条细分隔线隔开 */
 .rail__item--import {
     margin-bottom: 4px;
     padding-bottom: 9px;
-    border-bottom: 1px solid var(--colorNeutralStroke3, #232323);
+    border-bottom: 1px solid var(--colorNeutralStroke3);
     border-radius: var(--radius) var(--radius) 0 0;
 }
 
@@ -483,8 +565,8 @@ code,
     display: flex;
     flex-direction: column;
     min-height: 0;
-    background: var(--colorNeutralBackground2, #1b1b1b);
-    border-right: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    background: var(--colorNeutralBackground2);
+    border-right: 1px solid var(--colorNeutralStroke2);
 }
 
 .panel__header {
@@ -493,11 +575,11 @@ code,
 
 .panel__header h2 {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--fs-secondary);
     font-weight: 600;
     letter-spacing: 0.06em;
     text-transform: uppercase;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
 }
 
 .panel__body {
@@ -523,21 +605,25 @@ code,
     border: 0;
     border-radius: var(--radius);
     background: transparent;
-    color: var(--colorNeutralForeground1, #f0f0f0);
+    color: var(--colorNeutralForeground1);
     font: inherit;
-    font-size: 13px;
+    font-size: var(--fs-body);
     text-align: left;
     cursor: pointer;
 }
 
 .class-item:hover {
-    background: var(--colorNeutralBackground1Hover, #262626);
+    background: var(--colorNeutralBackground1Hover);
 }
 
 .class-item.is-active {
     background: color-mix(in srgb, var(--accent) 18%, transparent);
     color: var(--accent-fg);
 }
+
+/* 注：这里曾经有过「有筛选时把未选中类型压到 opacity: .55」。
+   浅色主题下整块降透明会把文字变成一片灰蓝、看着发脏，而选中项是高饱和蓝，
+   反差反而更刺眼。选中项自己有蓝色胶囊 + 蓝色文字，已经足够区分，不需要再压别人。 */
 
 .class-item__name {
     flex: none;
@@ -550,8 +636,8 @@ code,
 .class-item__bar {
     flex: 1;
     height: 3px;
-    border-radius: 2px;
-    background: var(--colorNeutralStroke2, #2b2b2b);
+    border-radius: var(--r-sm);
+    background: var(--colorNeutralStroke2);
     overflow: hidden;
 }
 
@@ -574,9 +660,9 @@ code,
 }
 
 .class-item__count {
-    font-size: 11px;
+    font-size: var(--fs-label);
     font-variant-numeric: tabular-nums;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
     min-width: 34px;
     text-align: right;
 }
@@ -637,8 +723,8 @@ code,
     align-items: center;
     gap: 10px;
     padding: 10px 16px;
-    background: var(--colorNeutralBackground2, #1b1b1b);
-    border-bottom: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    background: var(--colorNeutralBackground2);
+    border-bottom: 1px solid var(--colorNeutralStroke2);
 }
 
 .toolbar__search {
@@ -651,8 +737,8 @@ code,
 }
 
 .toolbar__count {
-    font-size: 12px;
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    font-size: var(--fs-secondary);
+    color: var(--colorNeutralForeground3);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
 }
@@ -660,7 +746,7 @@ code,
 /* ---------- 通用 ---------- */
 
 .muted {
-    color: var(--colorNeutralForeground3, #9a9a9a);
+    color: var(--colorNeutralForeground3);
 }
 
 .row {
@@ -717,7 +803,7 @@ code,
 
 .field-error {
     margin: 6px 0 0;
-    font-size: 12px;
+    font-size: var(--fs-secondary);
     line-height: 1.4;
     color: var(--error-fg);
     /* 出现时跟着上浮一点，和全站其他「内容出现」的动效同一个语言 */
@@ -735,16 +821,18 @@ code,
     margin: 24px auto;
     width: min(680px, calc(100% - 48px));
     padding: 24px 26px 28px;
-    border-radius: 10px;
-    background: var(--colorNeutralBackground2, #1b1b1b);
-    border: 1px solid var(--colorNeutralStroke2, #2b2b2b);
-    box-shadow: 0 12px 40px rgb(0 0 0 / 35%);
+    border-radius: var(--r-lg);
+    /* 卡片比画布亮一档（深色下 #212121 vs #1b1b1b），层级靠亮度差 + 1px 边框表达，
+       阴影只做一点点收边，不靠大投影撑立体感。 */
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
     overflow: auto;
 }
 
 .card h1 {
     margin: 0 0 4px;
-    font-size: 20px;
+    font-size: var(--fs-display);
     font-weight: 600;
 }
 
@@ -756,14 +844,14 @@ code,
 }
 
 ::-webkit-scrollbar-thumb {
-    background: color-mix(in srgb, var(--colorNeutralForeground3, #9a9a9a) 35%, transparent);
+    background: color-mix(in srgb, var(--colorNeutralForeground3) 35%, transparent);
     border-radius: 5px;
     border: 2px solid transparent;
     background-clip: padding-box;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-    background: color-mix(in srgb, var(--colorNeutralForeground3, #9a9a9a) 60%, transparent);
+    background: color-mix(in srgb, var(--colorNeutralForeground3) 60%, transparent);
     background-clip: padding-box;
 }
 
@@ -792,20 +880,31 @@ code,
     min-width: 240px;
     max-width: 420px;
     padding: 10px 14px;
-    border-radius: 8px;
-    background: var(--colorNeutralBackground1, #212121);
-    border: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    border-radius: var(--r-md);
+    background: var(--colorNeutralBackground1);
+    border: 1px solid var(--colorNeutralStroke2);
     box-shadow: 0 10px 30px rgb(0 0 0 / 45%);
     /* 进场用 keyframes（节点是刚插进 DOM 的），退场用类 + 过渡（节点已经在页面上）。
        进场动画千万别加 fill-mode: both —— 填充值会一直压着 transition，
        淡出时怎么点都改不动透明度。 */
     animation: toast-in var(--dur-fast) var(--ease-decel);
-    transition: opacity var(--dur-fast) linear, translate var(--dur-fast) var(--ease-accel);
+    /* overflow: hidden 是为了退场时高度收缩能把内容裁掉；
+       height/padding 一起过渡，上面几条才会平滑上移而不是瞬跳。 */
+    overflow: hidden;
+    transition: opacity var(--dur-fast) linear, translate var(--dur-fast) var(--ease-accel),
+        height var(--dur-fast) var(--ease), padding-top var(--dur-fast) var(--ease),
+        padding-bottom var(--dur-fast) var(--ease), margin-top var(--dur-fast) var(--ease);
 }
 
 .toast.is-leaving {
     opacity: 0;
     translate: 0 6px;
+    /* 高度由 JS 先钉成固定像素（auto 不能过渡到 0） */
+    height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    /* 抵消 .toast-host 的 gap，否则收起来还留一条缝 */
+    margin-top: -8px;
 }
 
 .toast.is-error {
@@ -848,8 +947,8 @@ code,
     margin: 8px 0;
     /* 深色底让浅色模型轮廓清楚，和 Unity Scene 视图的习惯一致 */
     background: radial-gradient(circle at 50% 40%, #2a2f3a, #171a20 70%);
-    border: 1px solid var(--border, #2c313a);
-    border-radius: 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
     overflow: hidden;
     /* 画布是正方形，容器必须给够高度，否则方形画布会被裁成细条，
        看起来就像「预览是空的」。 */
@@ -883,9 +982,9 @@ code,
     z-index: 9000;
     min-width: 240px;
     padding: 4px;
-    border-radius: 8px;
-    border: 1px solid var(--border, #2c313a);
-    background: var(--surface, #1d2027);
+    border-radius: var(--r-md);
+    border: 1px solid var(--border);
+    background: var(--surface);
     box-shadow: 0 12px 32px rgb(0 0 0 / 45%);
 }
 
@@ -896,9 +995,9 @@ code,
     width: 100%;
     padding: 8px 10px;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     background: transparent;
-    color: var(--text, #e6e8ec);
+    color: var(--text);
     font: inherit;
     text-align: left;
     cursor: pointer;
@@ -906,16 +1005,16 @@ code,
 
 .context-menu__item:hover,
 .context-menu__item:focus-visible {
-    background: var(--accent-soft, rgb(96 132 255 / 18%));
+    background: var(--accent-soft);
     outline: none;
 }
 
 .context-menu__label {
-    font-size: 13px;
+    font-size: var(--fs-body);
 }
 
 .context-menu__hint {
-    font-size: 11px;
+    font-size: var(--fs-label);
     opacity: 0.62;
 }
 
@@ -923,7 +1022,7 @@ code,
 .context-menu__separator {
     height: 1px;
     margin: 4px 6px;
-    background: var(--border, #2c313a);
+    background: var(--border);
 }
 
 /* ---------------------------------------------------------------- 内容搜索 */
@@ -935,8 +1034,8 @@ code,
     gap: 6px;
     max-height: 52vh;
     padding: 10px 12px;
-    border-bottom: 1px solid var(--border, #2c313a);
-    background: var(--surface-alt, rgb(255 255 255 / 4%));
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-alt);
 }
 
 /* 默认收起。上面的 display: flex 会盖掉 hidden 自带的 display: none，
@@ -958,13 +1057,13 @@ code,
 
 .content-search__hint {
     margin: 0;
-    font-size: 12px;
-    color: var(--text-muted, #9aa0aa);
+    font-size: var(--fs-secondary);
+    color: var(--text-muted);
 }
 
 .content-search__summary {
-    font-size: 12px;
-    color: var(--text-muted, #9aa0aa);
+    font-size: var(--fs-secondary);
+    color: var(--text-muted);
 }
 
 .content-search__summary:empty {
@@ -979,9 +1078,9 @@ code,
 }
 
 .content-hit {
-    border: 1px solid var(--border, #2c313a);
-    border-radius: 8px;
-    background: var(--surface, #1d2027);
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface);
     overflow: hidden;
 }
 
@@ -993,18 +1092,18 @@ code,
     padding: 7px 10px;
     border: 0;
     background: transparent;
-    color: var(--text, #e6e8ec);
+    color: var(--text);
     font: inherit;
     text-align: left;
     cursor: pointer;
 }
 
 .content-hit__head:hover {
-    background: var(--accent-soft, rgb(96 132 255 / 14%));
+    background: var(--accent-soft);
 }
 
 .content-hit__name {
-    font-size: 13px;
+    font-size: var(--fs-body);
     font-weight: 600;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1012,15 +1111,15 @@ code,
 }
 
 .content-hit__count {
-    font-size: 11px;
-    color: var(--accent, #8aa4ff);
+    font-size: var(--fs-label);
+    color: var(--accent);
     flex: none;
 }
 
 .content-hit__class {
     margin-left: auto;
-    font-size: 11px;
-    color: var(--text-dim, #6b7280);
+    font-size: var(--fs-label);
+    color: var(--text-dim);
     flex: none;
 }
 
@@ -1028,14 +1127,14 @@ code,
     display: flex;
     gap: 8px;
     padding: 4px 10px 6px;
-    font-size: 12px;
+    font-size: var(--fs-secondary);
     line-height: 1.5;
-    border-top: 1px solid var(--border, #2c313a);
+    border-top: 1px solid var(--border);
 }
 
 .content-snippet__line {
     flex: none;
-    color: var(--text-dim, #6b7280);
+    color: var(--text-dim);
     font-variant-numeric: tabular-nums;
 }
 
@@ -1047,7 +1146,7 @@ code,
 
 .content-snippet__text mark {
     padding: 0 1px;
-    border-radius: 2px;
+    border-radius: var(--r-sm);
     background: rgb(255 214 0 / 30%);
     color: inherit;
 }
@@ -1062,8 +1161,8 @@ code,
     gap: 2px;
     margin-left: 8px;
     padding: 2px;
-    border-radius: 8px;
-    background: var(--surface-alt, rgb(255 255 255 / 6%));
+    border-radius: var(--r-md);
+    background: var(--surface-alt);
 }
 
 .view-toggle__btn {
@@ -1073,9 +1172,9 @@ code,
     height: 28px;
     padding: 0;
     border: 0;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     background: transparent;
-    color: var(--text-muted, #9aa0aa);
+    color: var(--text-muted);
     cursor: pointer;
     transition: background var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease),
         scale var(--dur-quick) var(--ease);
@@ -1086,18 +1185,18 @@ code,
 }
 
 .view-toggle__btn svg {
-    width: 14px;
-    height: 14px;
+    width: 16px;
+    height: 16px;
     fill: currentColor;
 }
 
 .view-toggle__btn:hover {
-    color: var(--text, #e6e8ec);
+    color: var(--text);
 }
 
 .view-toggle__btn.is-active {
-    background: var(--accent-soft, rgb(96 132 255 / 26%));
-    color: var(--accent, #6b8cff);
+    background: var(--accent-soft);
+    color: var(--accent);
 }
 
 /* ---------------------------------------------------------------- 网格视图 */
@@ -1118,34 +1217,37 @@ code,
 .asset-cell {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
     padding: 6px;
-    border: 1px solid transparent;
-    border-radius: 8px;
-    background: var(--surface, #1d2027);
-    color: var(--text, #e6e8ec);
+    /* 常态就有 1px 边框：格子浮在画布上，没有边框时边界全靠底色差，
+       缩略图一多就会糊成一片。 */
+    border: 1px solid var(--border);
+    border-radius: var(--r-md);
+    background: var(--surface);
+    color: var(--text);
     font: inherit;
     text-align: left;
     cursor: pointer;
     overflow: hidden;
     transition: border-color var(--dur-quick) var(--ease), background var(--dur-quick) var(--ease),
-        translate var(--dur-quick) var(--ease);
+        translate var(--dur-quick) var(--ease), box-shadow var(--dur-quick) var(--ease);
 }
 
 /* 悬停只抬 1px：一屏几十个格子，抬多了像整块在抖 */
 .asset-cell:hover {
-    border-color: var(--border-strong, #3a4150);
+    border-color: var(--border-strong);
     translate: 0 -1px;
+    box-shadow: 0 4px 12px rgb(0 0 0 / 22%);
 }
 
 .asset-cell.is-selected {
-    border-color: var(--accent, #6b8cff);
-    box-shadow: 0 0 0 1px var(--accent, #6b8cff) inset;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent) inset;
 }
 
 /* 多选：用角标而不是换整张底，避免和「当前选中」混淆 */
 .asset-cell.is-checked {
-    background: var(--accent-soft, rgb(96 132 255 / 18%));
+    background: var(--accent-soft);
 }
 
 /* 勾选角标：真按钮，点它就能勾上/取消，不用按 Ctrl。
@@ -1161,10 +1263,10 @@ code,
     width: 22px;
     height: 22px;
     border-radius: 50%;
-    border: 1px solid var(--border-strong, #3a4150);
+    border: 1px solid var(--border-strong);
     background: rgb(0 0 0 / 35%);
     color: transparent;
-    font-size: 12px;
+    font-size: var(--fs-secondary);
     line-height: 1;
     cursor: pointer;
     opacity: 0;
@@ -1179,12 +1281,12 @@ code,
 }
 
 .asset-cell__tick:hover {
-    border-color: var(--accent, #6b8cff);
+    border-color: var(--accent);
 }
 
 .asset-cell.is-checked .asset-cell__tick {
-    border-color: var(--accent, #6b8cff);
-    background: var(--accent, #6b8cff);
+    border-color: var(--accent);
+    background: var(--accent);
     color: #fff;
 }
 
@@ -1194,14 +1296,15 @@ code,
     place-items: center;
     width: 100%;
     aspect-ratio: 1;
-    border-radius: 6px;
-    /* 棋盘格底：半透明图片能看出透明区域 */
-    background-color: #12151a;
+    border-radius: var(--r-md);
+    /* 棋盘格底：半透明图片能看出透明区域。颜色跟主题走 ——
+       浅色主题下一块纯黑的格子会像卡了个洞。 */
+    background-color: var(--checker-bg);
     background-image:
-        linear-gradient(45deg, #1b1f26 25%, transparent 25%),
-        linear-gradient(-45deg, #1b1f26 25%, transparent 25%),
-        linear-gradient(45deg, transparent 75%, #1b1f26 75%),
-        linear-gradient(-45deg, transparent 75%, #1b1f26 75%);
+        linear-gradient(45deg, var(--checker-alt) 25%, transparent 25%),
+        linear-gradient(-45deg, var(--checker-alt) 25%, transparent 25%),
+        linear-gradient(45deg, transparent 75%, var(--checker-alt) 75%),
+        linear-gradient(-45deg, transparent 75%, var(--checker-alt) 75%);
     background-size: 12px 12px;
     background-position: 0 0, 0 6px, 6px -6px, -6px 0;
     overflow: hidden;
@@ -1223,22 +1326,29 @@ code,
 
 .asset-cell__thumb.is-placeholder,
 .asset-cell__thumb.is-failed {
-    color: var(--text-dim, #6b7280);
-    font-size: 11px;
+    color: var(--text-dim);
+    font-size: var(--fs-label);
     padding: 4px;
     text-align: center;
     word-break: break-all;
 }
 
 .asset-cell__name {
-    font-size: 11px;
-    line-height: 1.3;
+    padding: 0 2px 2px;
+    font-size: var(--fs-label);
+    line-height: 1.35;
+    color: var(--colorNeutralForeground2);
     /* 名字太长省略，悬停看完整名 */
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
     word-break: break-all;
+}
+
+/* 选中的格子名字提亮一档，和边框一起构成"当前项"的视觉 */
+.asset-cell.is-selected .asset-cell__name {
+    color: var(--colorNeutralForeground1);
 }
 
 /* ---------------------------------------------------------------- 批量操作条 */
@@ -1248,8 +1358,8 @@ code,
     align-items: center;
     gap: 10px;
     padding: 8px 12px;
-    border-top: 1px solid var(--border, #2c313a);
-    background: var(--surface-raised, #232833);
+    border-top: 1px solid var(--border);
+    background: var(--surface-raised);
     /* 父容器 .table-wrap 自己是滚动区，操作条必须吸附在底部，
        否则选中后要一路滚到底才看得见。 */
     position: sticky;
@@ -1259,23 +1369,23 @@ code,
 }
 
 .batch-bar__count {
-    font-size: 13px;
-    color: var(--text-muted, #9aa0aa);
+    font-size: var(--fs-body);
+    color: var(--text-muted);
     margin-right: auto;
 }
 
 /* 预计耗时：跟在「已选 N 项」后面，弱化处理不抢戏 */
 .batch-bar__eta {
-    font-size: 12px;
-    color: var(--text-dim, #6b7280);
+    font-size: var(--fs-secondary);
+    color: var(--text-dim);
     font-variant-numeric: tabular-nums;
     flex: none;
 }
 
 .batch-bar__option {
     flex: none;
-    font-size: 12px;
-    color: var(--text-muted, #9aa0aa);
+    font-size: var(--fs-secondary);
+    color: var(--text-muted);
 }
 /* ---------------------------------------------------------------- 导出筛选 */
 
@@ -1285,9 +1395,9 @@ code,
     gap: 8px;
     margin-top: 12px;
     padding: 12px;
-    border: 1px solid var(--border, #2c313a);
-    border-radius: 10px;
-    background: var(--surface-alt, rgb(255 255 255 / 3%));
+    border: 1px solid var(--border);
+    border-radius: var(--r-lg);
+    background: var(--surface-alt);
 }
 
 .filter-block__head {
@@ -1297,16 +1407,16 @@ code,
 }
 
 .filter-block__title {
-    font-size: 13px;
+    font-size: var(--fs-body);
     font-weight: 600;
     margin-right: auto;
 }
 
 .filter-block__hint {
     margin: 0;
-    font-size: 12px;
+    font-size: var(--fs-secondary);
     line-height: 1.5;
-    color: var(--text-muted, #9aa0aa);
+    color: var(--text-muted);
 }
 
 .chip-row {
@@ -1317,12 +1427,12 @@ code,
 
 .chip {
     padding: 3px 10px;
-    border: 1px solid var(--border-strong, #3a4150);
-    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-pill);
     background: transparent;
-    color: var(--text-muted, #9aa0aa);
+    color: var(--text-muted);
     font: inherit;
-    font-size: 12px;
+    font-size: var(--fs-secondary);
     cursor: pointer;
     /* 出现时淡入（见文件末尾的 @starting-style）。chip 只在类型集合变了才整体重建，
        所以不会因为每次输入都闪一遍。 */
@@ -1331,14 +1441,14 @@ code,
 }
 
 .chip:hover {
-    color: var(--text, #e6e8ec);
-    border-color: var(--accent, #6b8cff);
+    color: var(--text);
+    border-color: var(--accent);
 }
 
 .chip.is-on {
-    border-color: var(--accent, #6b8cff);
-    background: var(--accent-soft, rgb(96 132 255 / 22%));
-    color: var(--accent, #8aa4ff);
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--accent);
 }
 
 /* ---------------------------------------------------------------- 按岗位导出 */
@@ -1360,10 +1470,10 @@ code,
     flex-direction: column;
     gap: 3px;
     padding: 10px 12px;
-    border: 1px solid var(--border-strong, #3a4150);
-    border-radius: 8px;
-    background: var(--surface, #1d2027);
-    color: var(--text, #e6e8ec);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
+    background: var(--surface);
+    color: var(--text);
     font: inherit;
     text-align: left;
     cursor: pointer;
@@ -1371,15 +1481,15 @@ code,
 }
 
 .preset-card:hover {
-    border-color: var(--accent, #6b8cff);
-    background: var(--accent-soft, rgb(96 132 255 / 10%));
+    border-color: var(--accent);
+    background: var(--accent-soft);
 }
 
 /* 当前筛选正好等于这个预设 */
 .preset-card.is-active {
-    border-color: var(--accent, #6b8cff);
-    box-shadow: 0 0 0 1px var(--accent, #6b8cff) inset;
-    background: var(--accent-soft, rgb(96 132 255 / 18%));
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent) inset;
+    background: var(--accent-soft);
 }
 
 /* 这个包里没有这类资源：仍可点，但视觉上退后一步 */
@@ -1388,20 +1498,20 @@ code,
 }
 
 .preset-card__title {
-    font-size: 13px;
+    font-size: var(--fs-body);
     font-weight: 600;
 }
 
 .preset-card__desc {
-    font-size: 11px;
+    font-size: var(--fs-label);
     line-height: 1.45;
-    color: var(--text-muted, #9aa0aa);
+    color: var(--text-muted);
 }
 
 .preset-card__meta {
     margin-top: 2px;
-    font-size: 11px;
-    color: var(--text-dim, #6b7280);
+    font-size: var(--fs-label);
+    color: var(--text-dim);
     font-variant-numeric: tabular-nums;
 }
 /* ---------------------------------------------------------------- 主题按钮 */
@@ -1414,9 +1524,9 @@ code,
     margin-right: 8px;
     padding: 0;
     border: 1px solid transparent;
-    border-radius: 6px;
+    border-radius: var(--r-md);
     background: transparent;
-    color: var(--colorNeutralForeground2, #d6d6d6);
+    color: var(--colorNeutralForeground2);
     cursor: pointer;
     transition: background var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease),
         scale var(--dur-quick) var(--ease);
@@ -1427,13 +1537,13 @@ code,
 }
 
 .icon-btn:hover {
-    background: var(--colorNeutralBackground1Hover, #252525);
-    color: var(--colorNeutralForeground1, #f0f0f0);
+    background: var(--colorNeutralBackground1Hover);
+    color: var(--colorNeutralForeground1);
 }
 
 .icon-btn svg {
-    width: 15px;
-    height: 15px;
+    width: 16px;
+    height: 16px;
     fill: currentColor;
     /* 只显示当前模式对应的那个图标 */
     display: none;
@@ -1471,27 +1581,27 @@ code,
     display: flex;
     gap: 8px;
     padding: 10px 12px;
-    border: 1px solid var(--border-strong, #3a4150);
-    border-radius: 8px;
-    background: var(--surface, #1d2027);
-    color: var(--text, #e6e8ec);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--r-md);
+    background: var(--surface);
+    color: var(--text);
     cursor: pointer;
     transition: border-color 120ms linear, background 120ms linear;
 }
 
 .mode-card:hover {
-    border-color: var(--accent, #6b8cff);
+    border-color: var(--accent);
 }
 
 .mode-card.is-active {
-    border-color: var(--accent, #6b8cff);
-    box-shadow: 0 0 0 1px var(--accent, #6b8cff) inset;
-    background: var(--accent-soft, rgb(96 132 255 / 14%));
+    border-color: var(--accent);
+    box-shadow: 0 0 0 1px var(--accent) inset;
+    background: var(--accent-soft);
 }
 
 .mode-card input {
     margin-top: 3px;
-    accent-color: var(--accent, #6b8cff);
+    accent-color: var(--accent);
     flex: none;
 }
 
@@ -1502,14 +1612,14 @@ code,
 }
 
 .mode-card__title {
-    font-size: 13px;
+    font-size: var(--fs-body);
     font-weight: 600;
 }
 
 .mode-card__desc {
-    font-size: 11px;
+    font-size: var(--fs-label);
     line-height: 1.45;
-    color: var(--text-muted, #9aa0aa);
+    color: var(--text-muted);
 }
 
 /* ---------------------------------------------------------------- 面板出现

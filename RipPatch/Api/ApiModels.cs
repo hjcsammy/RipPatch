@@ -177,6 +177,15 @@ public sealed record IpcRequest(string? Id, string? Action, string[]? Args);
 public sealed record IpcResponse(string Id, bool Unsupported, bool Canceled, IReadOnlyList<string> Paths);
 
 /// <summary>导出/导入进度。前端轮询或 SSE 读取。</summary>
+/// <summary>
+/// 一个正在跑的操作（导入 / 导出）的快照。
+/// </summary>
+/// <param name="Stage">
+/// 稳定的阶段标识，给界面翻成本地化文案用（导入的原始 Message 是上游的英文日志行，
+/// 直接当标题给用户看不合适）：
+/// <c>starting</c> / <c>scan</c> / <c>assemblies</c> / <c>files</c> /
+/// <c>processing</c> / <c>exporting</c> / <c>done</c>。
+/// </param>
 public sealed record OperationDto(
 	string Id,
 	string Kind,
@@ -186,7 +195,8 @@ public sealed record OperationDto(
 	string? OutputPath,
 	string? Error,
 	string StartedAt,
-	string? FinishedAt);
+	string? FinishedAt,
+	string? Stage = null);
 
 /// <summary>目录/文件对话框的返回值。</summary>
 /// <param name="Unsupported">当前平台/环境不支持原生对话框，前端应退回手输路径。</param>

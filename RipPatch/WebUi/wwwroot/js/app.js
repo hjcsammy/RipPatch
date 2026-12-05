@@ -112,6 +112,18 @@ function setMotionMode(mode) {
     writeStored('arp.motion', next);
 }
 
+/** 表格密度：'compact' / 'standard' / 'comfortable'。作用见 app.css 的 data-density。 */
+function getDensity() {
+    const mode = document.documentElement.dataset.density;
+    return mode === 'compact' || mode === 'comfortable' ? mode : 'standard';
+}
+
+function setDensity(mode) {
+    const next = mode === 'compact' || mode === 'comfortable' ? mode : 'standard';
+    document.documentElement.dataset.density = next;
+    writeStored('arp.density', next);
+}
+
 /**
  * 内容换过一次就淡入一次（WAAPI）。
  *
@@ -145,8 +157,12 @@ function toast(message, kind = 'info', timeout = 4200) {
     setTimeout(() => {
         // 退场交给样式表（.toast.is-leaving）：时长和曲线跟着全站 token 走，
         // 这里只管到点加类、等淡出走完再摘节点。
+        // 先把当前高度钉成固定值：高度是 auto 时浏览器没法从 auto 过渡到 0，
+        // 不钉的话上面几条会"啪"地跳上来，钉住之后是平滑收拢。
+        node.style.height = `${node.offsetHeight}px`;
+        void node.offsetHeight;
         node.classList.add('is-leaving');
-        setTimeout(() => node.remove(), 200);
+        setTimeout(() => node.remove(), 240);
     }, timeout);
 }
 
@@ -251,6 +267,9 @@ function setView(view) {
         // 侧栏内容整块换掉了，淡入一次。只动内容区，不动标题：
         // 标题只是换一行字，跟着一起淡入会让整栏看起来在闪。
         fadeIn($('side-body'));
+
+        // 导入进行中切回首页时，进度卡要接着显示（上面的渲染只覆盖侧栏）。
+        updateImportProgress(state.operation);
 }
 
 // ---------------------------------------------------------------- 侧栏信息
@@ -949,7 +968,7 @@ function buildRow(row) {
     tr.querySelector('.col-name').textContent = row.name || `#${row.pathId}`;
     tr.querySelector('.type-pill').textContent = row.className;
     tr.querySelector('.col-coll').textContent = row.collection;
-    tr.querySelector('.col-size').textContent = row.sizeBytes ? formatBytes(row.sizeBytes) : '—';
+    setMetricText(tr.querySelector('.col-size'), row.sizeBytes ? formatBytes(row.sizeBytes) : '—');
     tr.querySelector('.col-dim').textContent = row.width && row.height ? `${row.width}×${row.height}` : '—';
     // 右键里已经多选过的行，重渲染后也要保持勾选态（方块里的 ✓ 一并画上）。
     if (state.multiSelected.has(cellKey(row))) {
@@ -1423,6 +1442,75 @@ function applyViewMode() {
     $('asset-grid').hidden = !gridMode;
     $('btn-view-list').classList.toggle('is-active', !gridMode);
     $('btn-view-grid').classList.toggle('is-active', gridMode);
+    // 网格视图里详情用右侧浮层：推挤式布局会把网格挤窄、列数一变，
+    // 刚点的那一格就跳到别的行列去了（列表视图没这问题，行不会动）。
+    document.querySelector('.split')?.classList.toggle('split--detail-overlay', gridMode);
+}
+
+/**
+ * 网格视图的方向键导航。
+ *
+ * <p>网格里几十上百个格子，只靠鼠标太别扭。方向键按「行列」移动焦点
+ * （列数从实际渲染的 grid-template-columns 读），Home / End 跳到首尾。</p>
+ *
+ * <p><b>只移焦点、不自动选中</b>：每选中一次都要请求一次详情接口，
+ * 按住方向键往下翻会把后端刷满。确认要看按 Enter 或空格（button 原生行为）。</p>
+ */
+function bindGridKeyboard() {
+    const grid = $('asset-grid');
+    if (!grid) {
+        return;
+    }
+
+    grid.addEventListener('keydown', (event) => {
+        if (state.viewMode !== 'grid' || event.altKey || event.ctrlKey || event.metaKey) {
+            return;
+        }
+        const cell = event.target.closest?.('.asset-cell');
+        if (!cell) {
+            return;
+        }
+        const cells = [...grid.querySelectorAll('.asset-cell')];
+        const index = cells.indexOf(cell);
+        if (index < 0) {
+            return;
+        }
+
+        // 当前列数直接读计算样式：窗口缩放、密度切换后都是现算的
+        const template = getComputedStyle(grid).gridTemplateColumns;
+        const columns = Math.max(1, template.trim().split(/\s+/).length);
+
+        let next = -1;
+        switch (event.key) {
+            case 'ArrowRight':
+                next = index + 1;
+                break;
+            case 'ArrowLeft':
+                next = index - 1;
+                break;
+            case 'ArrowDown':
+                next = index + columns;
+                break;
+            case 'ArrowUp':
+                next = index - columns;
+                break;
+            case 'Home':
+                next = 0;
+                break;
+            case 'End':
+                next = cells.length - 1;
+                break;
+            default:
+                return;
+        }
+
+        if (next < 0 || next >= cells.length) {
+            return;
+        }
+        event.preventDefault();
+        cells[next].focus();
+        cells[next].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    });
 }
 
 function setViewMode(mode) {
@@ -1453,6 +1541,28 @@ function formatBytes(bytes) {
         index++;
     }
     return `${value >= 100 || index === 0 ? Math.round(value) : value.toFixed(1)} ${units[index]}`;
+}
+
+/**
+ * 数字列里「数值 + 单位」分开着色：数值用主色，单位弱化一档。
+ *
+ * <p>一列大小从上往下扫的时候，眼睛只该抓数字；单位跟着一样亮，
+ * 整列就是一片糊。分色之后纵向对齐感会明显好一些。</p>
+ */
+function setMetricText(cell, text) {
+    if (!cell) {
+        return;
+    }
+    const match = /^([\d.,]+)(\s+)(.+)$/.exec(text);
+    if (!match) {
+        // 「—」这类占位保持原样
+        cell.textContent = text;
+        return;
+    }
+    const unit = document.createElement('span');
+    unit.className = 'num-unit';
+    unit.textContent = `${match[2]}${match[3]}`;
+    cell.replaceChildren(document.createTextNode(match[1]), unit);
 }
 
 // ---------------------------------------------------------------- 导出类名筛选
@@ -1585,6 +1695,10 @@ function clearSelection() {
     state.selected = null;
     state.detail = null;
     document.querySelector('.split')?.classList.remove('has-selection');
+    // 关掉详情要同时摘掉选中态：网格视图的详情现在是浮层，
+    // 浮层收起后如果格子上还留着一圈强调色描边，用户会以为它还选着。
+    document.querySelectorAll('#asset-rows tr.is-selected, .asset-cell.is-selected')
+        .forEach((element) => element.classList.remove('is-selected'));
     const panel = $('detail');
     panel.innerHTML = `<div class="detail__placeholder">${t('browse.detailPlaceholder')}</div>`;
 }
@@ -1650,6 +1764,26 @@ function renderDetail() {
     panel.querySelector('.detail__subtitle').textContent = `${detail.className} · ${detail.collection}`;
 
     const tabHost = panel.querySelector('.detail__tabs');
+    // 标签页底下垫一条会滑动的胶囊：切标签时是"滑过去"而不是"这里亮一下那里亮一下"，
+    // 视线能跟着走。位置和宽度由 syncIndicator 写到 CSS 变量上。
+    const indicator = document.createElement('span');
+    indicator.className = 'tab-indicator';
+    indicator.setAttribute('aria-hidden', 'true');
+    tabHost.prepend(indicator);
+
+    const syncIndicator = () => {
+        const active = tabHost.querySelector('.tab-btn.is-active');
+        if (!active) {
+            indicator.style.opacity = '0';
+            return;
+        }
+        const hostRect = tabHost.getBoundingClientRect();
+        const rect = active.getBoundingClientRect();
+        indicator.style.setProperty('--tab-w', `${rect.width}px`);
+        indicator.style.setProperty('--tab-x', `${rect.left - hostRect.left}px`);
+        indicator.style.opacity = '1';
+    };
+
     for (const [key, labelKey] of tabs) {
         const button = document.createElement('button');
         button.className = 'tab-btn' + (key === state.detailTab ? ' is-active' : '');
@@ -1660,6 +1794,13 @@ function renderDetail() {
         });
         tabHost.append(button);
     }
+
+    // 面板宽度会变（拖分隔条、窗口缩放、标签换行），跟着重算一次
+    panel._tabObserver?.disconnect();
+    const tabObserver = new ResizeObserver(() => requestAnimationFrame(syncIndicator));
+    tabObserver.observe(tabHost);
+    panel._tabObserver = tabObserver;
+    requestAnimationFrame(syncIndicator);
 
     renderDetailBody(panel.querySelector('.detail__body'), detail, state.detailTab);
 
@@ -2470,12 +2611,19 @@ const ICONS = {
 function buildTree(node, depth) {
     const wrap = document.createElement('div');
     wrap.className = 'tree-node';
+    // 文件树对读屏软件是一棵 aria tree：层级关系靠 role=treeitem/group 表达，
+    // 展开状态靠 aria-expanded。视觉上的缩进和箭头对读屏是看不见的。
+    wrap.setAttribute('role', 'treeitem');
     wrap.style.setProperty('--indent', `${depth * 14}px`);
     if (depth < 1) {
         wrap.classList.add('is-open');
     }
 
     const hasChildren = (node.children?.length ?? 0) > 0;
+    if (hasChildren) {
+        wrap.setAttribute('aria-expanded', wrap.classList.contains('is-open') ? 'true' : 'false');
+    }
+
     const row = document.createElement('button');
     row.className = 'tree-node__row';
     row.innerHTML = `
@@ -2490,6 +2638,7 @@ function buildTree(node, depth) {
         event.stopPropagation();
         if (hasChildren) {
             wrap.classList.toggle('is-open');
+            wrap.setAttribute('aria-expanded', wrap.classList.contains('is-open') ? 'true' : 'false');
         }
         if (node.kind === 'collection' || node.kind === 'scene') {
             state.filter.search = node.name;
@@ -2508,6 +2657,7 @@ function buildTree(node, depth) {
     if (hasChildren) {
         const children = document.createElement('div');
         children.className = 'tree-node__children';
+        children.setAttribute('role', 'group');
         // 多包一层是为了做展开动画：变化的是外层网格的行高（0fr → 1fr），
         // 真正裁掉内容、以及在折叠时把子节点移出焦点顺序的是内层。
         const inner = document.createElement('div');
@@ -2519,11 +2669,63 @@ function buildTree(node, depth) {
     return wrap;
 }
 
+// ---------------------------------------------------------------- 对话框通用
+
+/**
+ * 把 Tab / Shift+Tab 锁在对话框里。
+ *
+ * <p>桌面壳里没有地址栏和工具栏可跳，焦点一旦跑到背后的界面上，
+ * 用户会觉得弹窗卡住了（键盘用户尤其明显）。所有自建对话框建好后都调一次，
+ * 关闭时执行返回的清理函数。</p>
+ *
+ * <p>只能用 document.activeElement 判断边界：dialog 里的按钮是自定义元素，
+ * 焦点落在宿主元素上，shadow root 里的 :focus 拿不到。</p>
+ */
+function trapFocus(container) {
+    const selector = 'button:not([disabled]), [href], input:not([disabled]), '
+        + 'select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+    const handler = (event) => {
+        if (event.key !== 'Tab') {
+            return;
+        }
+        // getClientRects 为空 = 不可见（hidden 的面板），跳过
+        const items = [...container.querySelectorAll(selector)]
+            .filter((element) => element.getClientRects().length > 0);
+        if (items.length === 0) {
+            return;
+        }
+        const first = items[0];
+        const last = items[items.length - 1];
+        const active = document.activeElement;
+
+        if (!container.contains(active)) {
+            event.preventDefault();
+            (event.shiftKey ? last : first).focus();
+        } else if (event.shiftKey && active === first) {
+            event.preventDefault();
+            last.focus();
+        } else if (!event.shiftKey && active === last) {
+            event.preventDefault();
+            first.focus();
+        }
+    };
+
+    container.addEventListener('keydown', handler);
+    return () => container.removeEventListener('keydown', handler);
+}
+
 // ---------------------------------------------------------------- 路径输入对话框
 
-// 原生对话框不可用时的兜底：让用户粘贴路径。
+/**
+ * 手输路径兜底框（原生目录/文件选择不可用时）。
+ *
+ * <p>原生对话框走的是后端 NativeFileDialog；浏览器模式下拿不到，
+ * 就退化成这个输入框，让用户直接粘贴路径。</p>
+ */
 function askPath(title, value, placeholder) {
     return new Promise((resolve) => {
+        let releaseFocus = () => {};
         const overlay = document.createElement('div');
         overlay.className = 'dialog-overlay';
         overlay.innerHTML = `
@@ -2545,6 +2747,7 @@ function askPath(title, value, placeholder) {
         field.value = value ?? '';
 
         const close = (result) => {
+            releaseFocus();
             overlay.remove();
             resolve(result);
         };
@@ -2574,6 +2777,7 @@ function askPath(title, value, placeholder) {
         });
 
         document.body.append(overlay);
+        releaseFocus = trapFocus(overlay);
         setTimeout(() => field.focus(), 0);
     });
 }
@@ -2583,6 +2787,7 @@ function askPath(title, value, placeholder) {
 /** 应用内确认框。window.confirm 在 WebView2 里被禁用，必须自带。 */
 function askConfirm(titleKey, messageKey, danger) {
     return new Promise((resolve) => {
+        let releaseFocus = () => {};
         const overlay = document.createElement('div');
         overlay.className = 'dialog-overlay';
         overlay.innerHTML = `
@@ -2602,6 +2807,7 @@ function askConfirm(titleKey, messageKey, danger) {
         ok.appearance = danger ? 'primary' : 'accent';
 
         const close = (result) => {
+            releaseFocus();
             overlay.remove();
             document.removeEventListener('keydown', onKey);
             resolve(result);
@@ -2624,6 +2830,7 @@ function askConfirm(titleKey, messageKey, danger) {
         document.addEventListener('keydown', onKey);
 
         document.body.append(overlay);
+        releaseFocus = trapFocus(overlay);
         setTimeout(() => overlay.querySelector('.dialog__cancel').focus(), 0);
     });
 }
@@ -2704,22 +2911,93 @@ let operationTimer = null;
 
 function switchToBusy(kind) {
     state.busyKind = kind;
-    $('global-progress').visible = true;
-    $('global-progress').value = 0;
+    const progress = $('global-progress');
+    if (progress) {
+        // 这个组件没有 visible 属性，显隐只能靠 hidden。
+        progress.hidden = false;
+        progress.value = 0;
+    }
     $('status-line').textContent = kind === 'export' ? t('common.exporting') : t('common.importing');
+    updateImportProgress(state.operation);
     if (operationTimer) {
         return;
     }
     operationTimer = setInterval(pollOperation, 600);
+    // 先立刻问一次：否则进度卡会先显示「正在准备… 0%」，等 600ms 才跳到真实进度。
+    pollOperation();
 }
 
 function stopBusy() {
     state.busyKind = null;
-    $('global-progress').visible = false;
+    const progress = $('global-progress');
+    if (progress) {
+        progress.hidden = true;
+    }
+    updateImportProgress(null);
     if (operationTimer) {
         clearInterval(operationTimer);
         operationTimer = null;
     }
+}
+
+/**
+ * 首页的导入进度卡。
+ *
+ * <p>以前导入只有标题栏那条 2px 的细线，点完「选择游戏目录」后界面几乎没反应，
+ * 很容易以为没点上。现在导入时首页按钮整排让位给这张卡：
+ * 百分比、当前阶段、已用/剩余时间，以及上游的原始日志行。</p>
+ *
+ * <p>阶段文案由后端给的稳定键（scan / assemblies / files / processing）翻出来，
+ * 原始 Message 是上游英文日志，只作为小字副行显示。</p>
+ */
+function updateImportProgress(operation) {
+    const card = $('welcome-progress');
+    const actions = $('welcome-actions');
+    if (!card) {
+        return;
+    }
+
+    const visible = state.busyKind === 'import' && state.view === 'welcome';
+    card.hidden = !visible;
+    if (actions) {
+        actions.hidden = visible;
+    }
+    // 导入中把首屏统计也收起来：那几项是上一次导入的结果，
+    // 和正在跑的进度摆在一起容易被当成"已经导进这么多了"。
+    const facts = $('welcome-facts');
+    if (facts) {
+        facts.hidden = visible;
+    }
+    if (!visible) {
+        return;
+    }
+
+    // 百分比统一四舍五入后再用：小字显示 43%、条却是 42.5% 会被当成算错。
+    const percent = Math.round(Math.max(0, Math.min(100, Number(operation?.percent) || 0)));
+    const stage = operation?.stage ?? 'starting';
+    const fill = $('welcome-progress-fill');
+    const track = $('welcome-progress-track');
+
+    $('welcome-progress-percent').textContent = `${percent}%`;
+    fill.style.width = `${percent}%`;
+    track?.setAttribute('aria-valuenow', String(percent));
+    $('welcome-progress-stage').textContent = t(`import.stage.${stage}`);
+
+    // 已用时间来自后端给的开始时刻；剩余时间按当前速率外推，进度太低时估不准就不显示。
+    const startedAt = operation?.startedAt ? Date.parse(operation.startedAt) : NaN;
+    const elapsed = Number.isFinite(startedAt) ? Math.max(0, Date.now() - startedAt) : 0;
+    let timeText = elapsed > 0 ? t('import.progress.elapsed', null, { time: formatDuration(elapsed) }) : '';
+    if (elapsed > 0 && percent >= 3 && percent < 100) {
+        const eta = formatDuration((elapsed * (100 - percent)) / percent);
+        timeText += ` · ${t('import.progress.eta', null, { time: eta })}`;
+    }
+    $('welcome-progress-time').textContent = timeText;
+
+    // 上游日志原文（英文）留在小字里：卡住时能看出停在哪一步
+    const detail = $('welcome-progress-detail');
+    const raw = stage !== 'starting' && operation?.message ? operation.message : '';
+    detail.textContent = raw;
+    detail.hidden = !raw;
 }
 
 async function pollOperation() {
@@ -2763,6 +3041,7 @@ async function pollOperation() {
                 // 避免用户看到「Exporting 'xxx'」这种与当前任务无关的措辞。
                 $('status-line').textContent = `${operation.kind === 'export' ? t('common.exporting') : t('common.importing')} ${percent}%`;
                 updateExportProgress(operation);
+                updateImportProgress(operation);
     } catch {
         // 轮询失败忽略，下一次重试
     }
@@ -3047,7 +3326,7 @@ function renderSettings(settings) {
         root.append(section);
     }
 
-    root.append(buildMotionSetting());
+    root.append(buildAppearanceSetting());
 
     if (!settings.readOnly) {
         const actions = document.createElement('div');
@@ -3074,20 +3353,52 @@ function renderSettings(settings) {
 }
 
 /**
- * 动效强度的三段开关：跟随系统 / 始终播放 / 关闭。
+ * 外观设置：动画强度 + 表格密度。
  *
- * <p>刻意不进后端设置：它和主题一样，只是这台机器上的显示偏好，
- * 存在 localStorage，只改 &lt;html data-motion&gt;，CSS 那边立刻生效，
- * 不需要走保存、也不需要「设置已锁定」的限制（导入资源后照样能调）。</p>
+ * <p>刻意不进后端设置：这两项和主题一样只是这台机器上的显示偏好，
+ * 存在 localStorage，只改 &lt;html data-motion / data-density&gt;，CSS 那边立刻生效，
+ * 不用走保存，也不受「设置已锁定」的限制（导入资源后照样能调）。</p>
  */
-function buildMotionSetting() {
+function buildAppearanceSetting() {
     const section = document.createElement('section');
     section.className = 'settings__group';
 
     const title = document.createElement('h2');
-    title.textContent = t('motion.title');
+    title.textContent = t('appearance.title');
     section.append(title);
 
+    section.append(buildChoiceRow({
+        labelKey: 'appearance.motion',
+        hintKey: 'motion.hint',
+        current: getMotionMode,
+        onPick: setMotionMode,
+        options: [
+            { value: 'auto', labelKey: 'motion.auto' },
+            { value: 'full', labelKey: 'motion.full' },
+            { value: 'off', labelKey: 'motion.off' },
+        ],
+    }));
+
+    section.append(buildChoiceRow({
+        labelKey: 'appearance.density',
+        hintKey: 'density.hint',
+        current: getDensity,
+        onPick: setDensity,
+        options: [
+            { value: 'compact', labelKey: 'density.compact' },
+            { value: 'standard', labelKey: 'density.standard' },
+            { value: 'comfortable', labelKey: 'density.comfortable' },
+        ],
+    }));
+
+    return section;
+}
+
+/**
+ * 一行「标签 + 说明 + 分段开关」。动画强度和表格密度共用这套结构，
+ * 两边只是取值和落盘的位置不同。
+ */
+function buildChoiceRow({ labelKey, hintKey, options, current, onPick }) {
     const row = document.createElement('div');
     row.className = 'settings__row';
 
@@ -3095,10 +3406,10 @@ function buildMotionSetting() {
     labelWrap.className = 'settings__label';
     const name = document.createElement('span');
     name.className = 'settings__name';
-    name.textContent = t('motion.name');
+    name.textContent = t(labelKey);
     const hint = document.createElement('span');
     hint.className = 'settings__hint';
-    hint.textContent = t('motion.hint');
+    hint.textContent = t(hintKey);
     labelWrap.append(name, hint);
 
     const control = document.createElement('div');
@@ -3107,26 +3418,26 @@ function buildMotionSetting() {
     const group = document.createElement('div');
     group.className = 'motion-switch';
     group.setAttribute('role', 'radiogroup');
-    group.setAttribute('aria-label', t('motion.name'));
+    group.setAttribute('aria-label', t(labelKey));
 
     const sync = () => {
-        const mode = getMotionMode();
+        const active = current();
         for (const button of group.querySelectorAll('.motion-switch__btn')) {
-            const active = button.dataset.motion === mode;
-            button.classList.toggle('is-active', active);
-            button.setAttribute('aria-checked', active ? 'true' : 'false');
+            const on = button.dataset.value === active;
+            button.classList.toggle('is-active', on);
+            button.setAttribute('aria-checked', on ? 'true' : 'false');
         }
     };
 
-    for (const mode of ['auto', 'full', 'off']) {
+    for (const option of options) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.dataset.motion = mode;
+        button.dataset.value = option.value;
         button.className = 'motion-switch__btn';
         button.setAttribute('role', 'radio');
-        button.textContent = t(`motion.${mode}`);
+        button.textContent = t(option.labelKey);
         button.addEventListener('click', () => {
-            setMotionMode(mode);
+            onPick(option.value);
             sync();
         });
         group.append(button);
@@ -3135,8 +3446,7 @@ function buildMotionSetting() {
 
     control.append(group);
     row.append(labelWrap, control);
-    section.append(row);
-    return section;
+    return row;
 }
 
 function buildSettingRow(item, readOnly, pending) {
@@ -3165,14 +3475,11 @@ function buildSettingRow(item, readOnly, pending) {
         const checkbox = document.createElement('fluent-checkbox');
         checkbox.checked = item.value === 'true';
         checkbox.disabled = readOnly;
-        const text = document.createElement('span');
-        text.className = 'check-row__text';
-        text.textContent = checkbox.checked ? '✓' : '';
+        // 勾选状态由复选框自己表达，不要再跟一个 "✓" 文字：看上去像是两个控件
         checkbox.addEventListener('change', () => {
-            text.textContent = checkbox.checked ? '✓' : '';
             pending.set(item.key, checkbox.checked ? 'true' : 'false');
         });
-        checkLabel.append(checkbox, text);
+        checkLabel.append(checkbox);
         control.append(checkLabel);
     } else if (item.type === 'enum') {
         control.append(buildEnumControl(item, readOnly, pending));
@@ -3856,6 +4163,11 @@ function bind() {
     // 「看全文」弹窗：Esc 关闭、点遮罩关闭、复制全文。
     $('text-viewer-close')?.addEventListener('click', closeTextViewer);
     $('text-viewer-copy')?.addEventListener('click', copyViewerText);
+    // 这个弹窗是静态 HTML、元素一直在 DOM 里，焦点陷阱挂一次就够了。
+    const textViewer = $('text-viewer');
+    if (textViewer) {
+        trapFocus(textViewer);
+    }
     $('text-viewer')?.addEventListener('mousedown', (event) => {
         if (event.target === $('text-viewer')) {
             closeTextViewer();
@@ -3889,8 +4201,17 @@ function bind() {
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
             event.preventDefault();
             toggleSelectAllLoaded();
-        } else if (event.key === 'Escape' && state.multiSelected.size > 0) {
-            clearMultiSelect();
+        } else if (event.key === 'Escape') {
+            // 有弹窗开着时 Esc 归弹窗，别顺手把底下的选中也清了
+            if (document.querySelector('.dialog-overlay')) {
+                return;
+            }
+            // 先清多选（临时工具状态），再关详情 —— 和"逐层退"的直觉一致
+            if (state.multiSelected.size > 0) {
+                clearMultiSelect();
+            } else if (state.selected) {
+                clearSelection();
+            }
         }
     });
 
@@ -3949,6 +4270,7 @@ function bind() {
 
     $('btn-pick-output').addEventListener('click', pickOutputFolder);
     bindExportMode();
+    bindGridKeyboard();
     $('btn-export').addEventListener('click', startExport);
     $('btn-health').addEventListener('click', runHealthCheck);
     $('btn-health-close').addEventListener('click', () => {
@@ -4074,6 +4396,7 @@ async function openAboutDialog() {
         console.error('About info failed', error);
     }
 
+    let releaseFocus = () => {};
     const overlay = document.createElement('div');
     overlay.className = 'dialog-overlay';
     overlay.id = 'about-overlay';
@@ -4215,6 +4538,7 @@ async function openAboutDialog() {
     });
 
     const close = () => {
+        releaseFocus();
         overlay.remove();
         document.removeEventListener('keydown', onKey);
     };
@@ -4235,6 +4559,7 @@ async function openAboutDialog() {
     document.addEventListener('keydown', onKey);
 
     document.body.append(overlay);
+    releaseFocus = trapFocus(overlay);
     overlay.querySelector('#about-ok').focus();
 }
 
