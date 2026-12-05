@@ -21,9 +21,9 @@
              1.1.2（修订）：界面文案拆成每种语言一个 JSON，新增 <code>.json 即多一种语言；
              标题栏主题/语言按钮改为弹出菜单；修复「打开输出目录」点了没反应、
              以及打开成功却报 InvalidOperationException 的问题。 -->
-        <Version>1.1.2</Version>
-        <AssemblyVersion>1.0.0.0</AssemblyVersion>
-        <FileVersion>1.1.2.0</FileVersion>
+        <Version>1.2.0</Version>
+        <AssemblyVersion>1.2.0.0</AssemblyVersion>
+        <FileVersion>1.2.0.0</FileVersion>
         <!-- 不要往版本号后面追加 "+<commit hash>"。
              .NET SDK 在 git 仓库里默认会加，产物名会变成
              RipPatch-1.0.2+7591558f....-win-x64.zip，既难读又会让

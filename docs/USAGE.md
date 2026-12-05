@@ -304,7 +304,7 @@ RipPatch\bin\Release\net10.0\RipPatch.exe --web --port 5199 --no-open
 
 ```powershell
 .\tools\arp.ps1 package
-# → RipPatch-1.0.0-win-x64.zip（约 107 MB）
+# → RipPatch-1.2.0-win-x64.zip（约 107 MB）
 ```
 
 解压后双击 `RipPatch.exe` 即可，**目标机器不需要装 .NET**。
