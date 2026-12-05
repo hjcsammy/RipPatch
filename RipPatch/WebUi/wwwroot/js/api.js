@@ -134,6 +134,22 @@ export const api = {
 
     operation: () => request('/api/operation'),
 
+    // ---- 关于 / 更新 ----
+
+    /** 关于弹窗要显示的版本、作者、仓库等信息（由后端统一提供，前端不硬编码）。 */
+    about: () => request('/api/about'),
+
+    /**
+     * 检查 GitHub 上有没有新版本。
+     *
+     * 只查不改：结果里给的是 Release 页面地址，下载和安装交给浏览器。
+     * 连不上/被墙时也会正常返回（status 为 'offline'），不会抛错。
+     */
+    checkUpdate: () => request('/api/update/check'),
+
+    /** 用系统浏览器打开外部链接。服务端只放行 http/https。 */
+    openUrl: (url) => request('/api/shell/open-url', json({ url })),
+
     log: (since) =>
         request(since === undefined ? '/api/log?tail=400' : `/api/log?since=${since}&limit=800`),
 };

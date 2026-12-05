@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.DependencyInjection;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace RipPatch.Api;
 
@@ -73,6 +74,16 @@ internal static class ApiEndpoints
 		// 前端一定能拿到结果，失败原因也能直接显示在界面上。
 		api.MapPost("/shell/open-folder", OpenFolder);
 
+		// ---- 关于 / 检查更新 ----
+		// 检查更新放在后端：前端直接 fetch api.github.com 要赌对方 CORS，
+		// 也没法统一控制超时和日志。这里还能顺手缓存，挡住用户连点。
+		api.MapGet("/about", () => Results.Json(GetAbout()));
+		api.MapGet("/update/check", async (CancellationToken cancellationToken) =>
+			Results.Json(await UpdateService.CheckAsync(cancellationToken).ConfigureAwait(false)));
+
+		// ---- 用系统浏览器打开外部链接（关于弹窗里的仓库地址、下载页）----
+		api.MapPost("/shell/open-url", OpenUrl);
+
 		// ---- 单资源导出（右键菜单 / 批量导出用）----
 		api.MapPost("/assets/export", ExportSingleAsset);
 
@@ -131,7 +142,7 @@ internal static class ApiEndpoints
 			App: "RipPatch",
 			// 用 InformationalVersion 而不是 AssemblyVersion：后者为了兼容性固定在 1.0.0.0
 			// 上不随版本号变，界面上永远显示 1.0.0，和 releases 里的版本对不上。
-			Version: GetProductVersion(),
+			Version: AppInfo.Version,
 			UnityVersion: unityVersion,
 			Loaded: GameFileLoader.IsLoaded,
 			Exporting: OperationService.Instance.IsBusy,
@@ -142,35 +153,24 @@ internal static class ApiEndpoints
 	}
 
 	/// <summary>
-	/// 对外显示的版本号（例如 1.1.0）。
-	///
-	/// <para>优先取 csproj 的 <c>&lt;Version&gt;</c>（写入 InformationalVersion），
-	/// 去掉可能存在的 "+commit" 构建元数据；取不到再退回 AssemblyVersion。</para>
+	/// 关于弹窗用的应用信息。版本号和作者/仓库全部来自 <see cref="AppInfo"/>，
+	/// 前端不硬编码，换仓库只改那一处。
 	/// </summary>
-	private static string GetProductVersion()
-	{
-		try
-		{
-			System.Reflection.Assembly assembly = typeof(StatusDto).Assembly;
-			string? informational = assembly
-				.GetCustomAttributes(typeof(System.Reflection.AssemblyInformationalVersionAttribute), false)
-				.OfType<System.Reflection.AssemblyInformationalVersionAttribute>()
-				.FirstOrDefault()?.InformationalVersion;
-
-			if (!string.IsNullOrWhiteSpace(informational))
-			{
-				// 1.1.0+abcdef → 1.1.0
-				int plus = informational.IndexOf('+');
-				return plus >= 0 ? informational[..plus] : informational;
-			}
-
-			return assembly.GetName().Version?.ToString(3) ?? "1.0.0";
-		}
-		catch (Exception)
-		{
-			return "1.0.0";
-		}
-	}
+	private static AboutDto GetAbout() => new(
+		App: AppInfo.App,
+		Version: AppInfo.Version,
+		IsDebug: AppInfo.IsDebugBuild,
+		Author: AppInfo.Author,
+		AuthorUrl: AppInfo.AuthorUrl,
+		RepoUrl: AppInfo.RepoUrl,
+		ReleasesUrl: AppInfo.ReleasesUrl,
+		IssuesUrl: AppInfo.IssuesUrl,
+		License: AppInfo.License,
+		LicensesDir: AppInfo.LicensesDirectory,
+		Os: RuntimeInformation.OSDescription.Trim(),
+		Arch: RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+		Runtime: RuntimeInformation.FrameworkDescription,
+		WebView2: HostEnvironment.WebView2Version);
 	#endregion
 
 	#region 资源
@@ -626,6 +626,43 @@ internal static class ApiEndpoints
 			string message = $"Open folder '{existing}' failed: {ex.GetType().Name}: {ex.Message}";
 			Logger.Warning(LogCategory.General, message);
 			return Results.Json(new OpenFolderResultDto(false, existing, message));
+		}
+	}
+
+	/// <summary>
+	/// 用系统默认浏览器打开一个外部链接（关于弹窗里的仓库地址、更新下载页）。
+	///
+	/// <para><b>只放行 http/https。</b>这个端点吃的是前端传来的地址，
+	/// 一旦被塞进 <c>file:</c> 或 <c>javascript:</c>，就变成「替调用方碰本机」而不是「打开网页」了。
+	/// 校验放在这里而不是只放前端，因为前端那层是最容易被绕过的。</para>
+	/// </summary>
+	private static IResult OpenUrl(OpenUrlRequest body)
+	{
+		string raw = body.Url?.Trim() ?? string.Empty;
+		if (!Uri.TryCreate(raw, UriKind.Absolute, out Uri? uri)
+			|| (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+		{
+			string message = $"Open URL: rejected '{raw}' (only http/https allowed)";
+			Logger.Warning(LogCategory.General, message);
+			return Results.Json(new OpenUrlResult(false, null, message));
+		}
+
+		try
+		{
+			using Process? process = Process.Start(new ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
+			if (process is null)
+			{
+				return Results.Json(new OpenUrlResult(false, uri.AbsoluteUri, "browser did not start"));
+			}
+
+			Logger.Info(LogCategory.General, $"Open URL '{uri.AbsoluteUri}' (pid {process.Id})");
+			return Results.Json(new OpenUrlResult(Opened: true, Url: uri.AbsoluteUri, Error: null));
+		}
+		catch (Exception ex)
+		{
+			string message = $"Open URL '{uri.AbsoluteUri}' failed: {ex.GetType().Name}: {ex.Message}";
+			Logger.Warning(LogCategory.General, message);
+			return Results.Json(new OpenUrlResult(false, uri.AbsoluteUri, message));
 		}
 	}
 

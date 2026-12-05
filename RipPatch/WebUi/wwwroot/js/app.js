@@ -78,6 +78,61 @@ try {
     // localStorage 不可用时用默认值。
 }
 
+// ---------------------------------------------------------------- 动效
+
+// 「减少动态效果」在系统里随时能切，所以每次现查，不要缓存成常量。
+const motionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
+
+/** 当前的动效强度：'auto' 跟随系统 / 'full' 始终播放 / 'off' 关闭。 */
+function getMotionMode() {
+    const mode = document.documentElement.dataset.motion;
+    return mode === 'full' || mode === 'off' ? mode : 'auto';
+}
+
+/**
+ * 这一刻到底要不要动。
+ *
+ * CSS 那边有同一套判断（app.css 末尾的「动效总开关」），
+ * 但 JS 自己触发的那几处（fadeIn）不经过样式表，得在这里再问一次。
+ */
+function motionAllowed() {
+    const mode = getMotionMode();
+    if (mode === 'off') {
+        return false;
+    }
+    if (mode === 'full') {
+        return true;
+    }
+    return !motionQuery.matches;
+}
+
+function setMotionMode(mode) {
+    const next = mode === 'full' || mode === 'off' ? mode : 'auto';
+    document.documentElement.dataset.motion = next;
+    writeStored('arp.motion', next);
+}
+
+/**
+ * 内容换过一次就淡入一次（WAAPI）。
+ *
+ * 刻意不用 CSS 动画：侧栏和详情面板的内容会被反复重写，
+ * 比如 refreshStats 每 15 秒重绘一次侧栏 —— 动画挂在子元素上就成了定时闪烁。
+ * 这里由调用方在「真的换了内容」的那一刻触发，只在需要时才动。
+ * 位移用 transform，不动布局。
+ */
+function fadeIn(node, offset = 4, duration = 160) {
+    if (!node?.animate || !motionAllowed()) {
+        return;
+    }
+    node.animate(
+        [
+            { opacity: 0, transform: `translateY(${offset}px)` },
+            { opacity: 1, transform: 'translateY(0)' },
+        ],
+        { duration, easing: 'cubic-bezier(0.1, 0.9, 0.2, 1)' },
+    );
+}
+
 // ---------------------------------------------------------------- 提示
 
 function toast(message, kind = 'info', timeout = 4200) {
@@ -88,8 +143,9 @@ function toast(message, kind = 'info', timeout = 4200) {
     node.lastElementChild.textContent = message;
     host.append(node);
     setTimeout(() => {
-        node.style.opacity = '0';
-        node.style.transition = 'opacity 180ms linear';
+        // 退场交给样式表（.toast.is-leaving）：时长和曲线跟着全站 token 走，
+        // 这里只管到点加类、等淡出走完再摘节点。
+        node.classList.add('is-leaving');
         setTimeout(() => node.remove(), 200);
     }, timeout);
 }
@@ -127,6 +183,9 @@ function updateNavAvailability() {
     }
 }
 
+/** 退场视图的清理定时器。切换很快时只保留最后一次，避免旧视图长期挂在 DOM 里。 */
+let viewLeaveTimer = 0;
+
 function setView(view) {
     state.view = view;
     document.querySelectorAll('.rail__item[data-nav]').forEach((item) => {
@@ -134,9 +193,33 @@ function setView(view) {
     });
 
     const target = view === 'welcome' ? 'welcome' : view;
+
+    // 交叉淡出：旧视图改挂 .is-leaving，先留在原地淡出 160ms 再摘类。
+    // 两块 .view 都是绝对定位，重叠期间不参与布局，不会互相推挤；
+    // 也没有用 View Transitions API —— 它会把整页（含侧栏、状态栏）
+    // 一起冻成快照，动画期间连滚动和进度条都停住，桌面端反而更别扭。
+    for (const element of document.querySelectorAll('.view.is-active')) {
+        if (element.dataset.view !== target) {
+            element.classList.remove('is-active');
+            element.classList.add('is-leaving');
+        }
+    }
     document.querySelectorAll('.view').forEach((element) => {
-        element.classList.toggle('is-active', element.dataset.view === target);
+        const active = element.dataset.view === target;
+        element.classList.toggle('is-active', active);
+        // 来回快速切换时，目标视图可能还挂着上一轮没摘完的退场类。
+        // 不摘掉的话两个类会同时命中，后定义的退场动画赢，视图直接淡成透明。
+        if (active) {
+            element.classList.remove('is-leaving');
+        }
     });
+    clearTimeout(viewLeaveTimer);
+    viewLeaveTimer = setTimeout(() => {
+        document.querySelectorAll('.view.is-leaving').forEach((element) => {
+            element.classList.remove('is-leaving');
+        });
+    }, 200);
+
     $('app').dataset.view = view;
 
     // 未导入文件时，这三个视图没有内容可显示，禁掉比让用户点进去看空列表好。
@@ -164,6 +247,10 @@ function setView(view) {
         } else if (view === 'log') {
             renderLogSideInfo();
         }
+
+        // 侧栏内容整块换掉了，淡入一次。只动内容区，不动标题：
+        // 标题只是换一行字，跟着一起淡入会让整栏看起来在闪。
+        fadeIn($('side-body'));
 }
 
 // ---------------------------------------------------------------- 侧栏信息
@@ -221,6 +308,9 @@ function sideTag(textKey, tone) {
 
 function renderSideInfo(view) {
     const body = $('side-body');
+    // 记下这格现在装的是谁的内容。renderClassPanel 靠它判断「上次画的类型列表还在不在」，
+    // 光比对数据签名是不够的 —— 别的视图会把这一整块换掉。
+    body.dataset.sideKey = `info|${view}`;
     body.replaceChildren();
 
     const info = document.createElement('div');
@@ -310,7 +400,10 @@ function renderSideInfo(view) {
 function renderLogSideInfo() {
     // 日志条数会随轮询变化，切视图时刷新一次就够了。
     const body = $('side-body');
-    const factHost = body.querySelector('.side-facts');
+    // 只有「面板里现在装的确实是日志统计」才就地处更新。
+    // 否则（比如从资源页直接切过来，面板里还是类型列表 + 汇总行，
+    // 那个汇总里也有一个 .side-facts）会把日志的条数写进资源的汇总里。
+    const factHost = body.dataset.sideKey === 'info|log' ? body.querySelector('.side-facts') : null;
     if (!factHost) {
         renderSideInfo('log');
         return;
@@ -325,6 +418,7 @@ function renderLogSideInfo() {
 
 function renderSideHint(text) {
     const body = $('side-body');
+    body.dataset.sideKey = 'hint';
     if (!text) {
         body.innerHTML = '';
         return;
@@ -450,6 +544,20 @@ function renderClassPanel() {
         return;
     }
 
+    // 侧栏每 15 秒会被 refreshStats 重画一次。内容没变就别重建：
+    // 一是省掉无意义的 DOM 重建，二是柱状条的进场动画会变成定时闪烁。
+    //
+    // 但判断依据必须是「这块面板现在装的是什么」，不能只比数据签名：
+    // 切到别的视图时 renderSideInfo 会把这一整块换成统计信息，
+    // 只比签名就会误以为「类型列表还在」，切回资源页时留着上一页的内容。
+    // 所以把「谁在装 + 装的是什么」一起记在面板自己的 data-side-key 上。
+    const key = `classes|${i18n.language}|${state.filter.className}|${state.stats?.assets ?? 0}|${
+        state.classes.map((item) => `${item.name}:${item.count}`).join(',')}`;
+    if (body.dataset.sideKey === key) {
+        return;
+    }
+    body.dataset.sideKey = key;
+
     const max = Math.max(...state.classes.map((item) => item.count), 1);
     const list = document.createElement('div');
     list.className = 'class-list';
@@ -497,6 +605,12 @@ function renderClassPanel() {
             item.count / max,
         ));
     }
+
+    // 柱子按行号错开出场：整片一起长像进度条在刷新，错开才有「数据铺开」的感觉。
+    // 12 条以后不再加延迟，否则长列表末尾要等半秒才动。
+    list.querySelectorAll('.class-item__fill').forEach((fill, index) => {
+        fill.style.animationDelay = `${Math.min(index, 12) * 18}ms`;
+    });
 
     body.replaceChildren(list);
 
@@ -584,7 +698,14 @@ async function loadAssets() {
 function updateAssetCount() {
     const shown = state.rows.length;
     const total = state.total;
-    $('asset-count').textContent = `${shown.toLocaleString()} / ${Number(total).toLocaleString()}`;
+    const node = $('asset-count');
+    const text = `${shown.toLocaleString()} / ${Number(total).toLocaleString()}`;
+    // 数字变了才淡一下：翻页/筛选时这块几乎不动，一起变才看得出「结果换了」。
+    // 位移给 0 —— 这是一个数字，飘一下反而抢眼。
+    if (node.textContent !== text) {
+        node.textContent = text;
+        fadeIn(node, 0, 140);
+    }
 }
 
 /**
@@ -919,6 +1040,13 @@ function buildGridCell(row) {
         // 网格要一次显示几十上百张图，用 128 宽的缩略图足够，别拉原图。
         img.src = api.imageUrl(row.collectionPath, row.pathId, 'png');
         img.alt = row.name || '';
+        // 缩略图是异步取回来的，不加这一步就会一张张「啪」地弹出来。
+        // 缓存命中时 load 事件可能在监听挂上之前就过了，所以再补一次 complete 判断，
+        // 否则那张图会永远停在 opacity: 0（CSS 里默认是透明的）。
+        img.addEventListener('load', () => img.classList.add('is-loaded'), { once: true });
+        if (img.complete) {
+            img.classList.add('is-loaded');
+        }
         img.addEventListener('error', () => {
             img.remove();
             thumb.classList.add('is-failed');
@@ -1534,6 +1662,10 @@ function renderDetail() {
     }
 
     renderDetailBody(panel.querySelector('.detail__body'), detail, state.detailTab);
+
+    // 详情内容是整块重建的（换资源、切标签页都会走这里），淡入一次收掉「啪」一下。
+    // 只动内容区：标题和标签页跟着淡会让整个右栏都在闪。
+    fadeIn(panel.querySelector('.detail__body'), 4, 180);
 }
 
 function renderDetailBody(body, detail, tab) {
@@ -2376,7 +2508,12 @@ function buildTree(node, depth) {
     if (hasChildren) {
         const children = document.createElement('div');
         children.className = 'tree-node__children';
-        children.append(...node.children.map((child) => buildTree(child, depth + 1)));
+        // 多包一层是为了做展开动画：变化的是外层网格的行高（0fr → 1fr），
+        // 真正裁掉内容、以及在折叠时把子节点移出焦点顺序的是内层。
+        const inner = document.createElement('div');
+        inner.className = 'tree-node__children-inner';
+        inner.append(...node.children.map((child) => buildTree(child, depth + 1)));
+        children.append(inner);
         wrap.append(children);
     }
     return wrap;
@@ -2676,6 +2813,7 @@ async function pickOutputFolder() {
         if (!result.canceled && result.paths?.length) {
             state.outputPath = result.paths[0];
             $('export-path').value = state.outputPath;
+            clearExportPathError();
             renderSideInfo('export');
         }
         return;
@@ -2684,6 +2822,7 @@ async function pickOutputFolder() {
     if (path) {
         state.outputPath = path;
         $('export-path').value = state.outputPath;
+        clearExportPathError();
         renderSideInfo('export');
     }
 }
@@ -2782,6 +2921,53 @@ function bindExportMode() {
         radio.addEventListener('change', sync);
     }
 }
+
+// ---------------------------------------------------------------- 导出目录校验
+
+/**
+ * 目录没填时把错误指到输入框上：抖动 + 描边变红 + 框下一行红字。
+ *
+ * <p>红色走的是覆盖 fluent-text-input 的描边 token（见 app.css 的 .field.is-invalid），
+ * 不是往外面再糊一圈 outline —— 组件把边框画在自己的 shadow DOM 里，
+ * 外圈 outline 的圆角和内圈边框对不齐，看着像两个框。</p>
+ */
+function showExportPathError(message) {
+    const field = $('export-path');
+    const hint = $('export-path-error');
+    if (!field || !hint) {
+        return;
+    }
+
+    hint.textContent = message;
+    hint.hidden = false;
+    field.setAttribute('aria-invalid', 'true');
+    field.shadowRoot?.querySelector('input')?.setAttribute('aria-invalid', 'true');
+
+    // 连着点两次「开始导出」也要重新抖：先摘类、强制回流、再挂上，
+    // 同名类不会重启已经在跑的动画。
+    field.classList.remove('is-invalid');
+    void field.offsetWidth;
+    field.classList.add('is-invalid');
+
+    // 焦点送进真正的输入框：fluent-text-input 把 input 放在 shadow root 里，
+    // 直接 focus 宿主元素不一定能落到可输入的位置。
+    (field.shadowRoot?.querySelector('input') ?? field).focus();
+}
+
+function clearExportPathError() {
+    const field = $('export-path');
+    const hint = $('export-path-error');
+    if (hint && !hint.hidden) {
+        hint.hidden = true;
+        hint.textContent = '';
+    }
+    if (field) {
+        field.classList.remove('is-invalid');
+        field.removeAttribute('aria-invalid');
+        field.shadowRoot?.querySelector('input')?.removeAttribute('aria-invalid');
+    }
+}
+
 async function startExport() {
     if (!state.loaded) {
         toast(t('export.needLoad'), 'error');
@@ -2789,9 +2975,13 @@ async function startExport() {
     }
     const outputPath = $('export-path').value?.trim() || state.outputPath;
     if (!outputPath) {
-        toast(t('export.needPath'), 'error');
+        // 就地报错：框抖一下、描边变红、框下面出一行红字。
+        // 这里刻意不弹 toast —— 用户的眼睛在「开始导出」按钮上，
+        // 提示跑到了右下角，很容易直接错过，然后以为按钮没反应。
+        showExportPathError(t('export.needPath'));
         return;
     }
+    clearExportPathError();
 
     try {
         // 类名筛选：留空表示导出全部。语法与命令行 --only 一致。
@@ -2857,6 +3047,8 @@ function renderSettings(settings) {
         root.append(section);
     }
 
+    root.append(buildMotionSetting());
+
     if (!settings.readOnly) {
         const actions = document.createElement('div');
         actions.className = 'settings__actions';
@@ -2879,6 +3071,72 @@ function renderSettings(settings) {
         actions.append(save);
         root.append(actions);
     }
+}
+
+/**
+ * 动效强度的三段开关：跟随系统 / 始终播放 / 关闭。
+ *
+ * <p>刻意不进后端设置：它和主题一样，只是这台机器上的显示偏好，
+ * 存在 localStorage，只改 &lt;html data-motion&gt;，CSS 那边立刻生效，
+ * 不需要走保存、也不需要「设置已锁定」的限制（导入资源后照样能调）。</p>
+ */
+function buildMotionSetting() {
+    const section = document.createElement('section');
+    section.className = 'settings__group';
+
+    const title = document.createElement('h2');
+    title.textContent = t('motion.title');
+    section.append(title);
+
+    const row = document.createElement('div');
+    row.className = 'settings__row';
+
+    const labelWrap = document.createElement('div');
+    labelWrap.className = 'settings__label';
+    const name = document.createElement('span');
+    name.className = 'settings__name';
+    name.textContent = t('motion.name');
+    const hint = document.createElement('span');
+    hint.className = 'settings__hint';
+    hint.textContent = t('motion.hint');
+    labelWrap.append(name, hint);
+
+    const control = document.createElement('div');
+    control.className = 'settings__control';
+
+    const group = document.createElement('div');
+    group.className = 'motion-switch';
+    group.setAttribute('role', 'radiogroup');
+    group.setAttribute('aria-label', t('motion.name'));
+
+    const sync = () => {
+        const mode = getMotionMode();
+        for (const button of group.querySelectorAll('.motion-switch__btn')) {
+            const active = button.dataset.motion === mode;
+            button.classList.toggle('is-active', active);
+            button.setAttribute('aria-checked', active ? 'true' : 'false');
+        }
+    };
+
+    for (const mode of ['auto', 'full', 'off']) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.dataset.motion = mode;
+        button.className = 'motion-switch__btn';
+        button.setAttribute('role', 'radio');
+        button.textContent = t(`motion.${mode}`);
+        button.addEventListener('click', () => {
+            setMotionMode(mode);
+            sync();
+        });
+        group.append(button);
+    }
+    sync();
+
+    control.append(group);
+    row.append(labelWrap, control);
+    section.append(row);
+    return section;
 }
 
 function buildSettingRow(item, readOnly, pending) {
@@ -3564,6 +3822,9 @@ function bind() {
         syncOnlyChips();
     });
     $('export-only')?.addEventListener('input', syncOnlyChips);
+    // 目录一开始填（不管是手打还是粘贴），上一轮的红框和红字立刻收掉：
+    // 用户已经在改了，还挂着「请选择输出目录」只会显得没在听。
+    $('export-path')?.addEventListener('input', clearExportPathError);
     // 首次渲染就要把快捷按钮画出来，否则用户看到的是空的筛选区。
     syncOnlyChips();
     // 按岗位导出的预设卡片：按钮本身不依赖是否导入（没导入时点一下也只是把筛选填好），
@@ -3709,15 +3970,381 @@ function bind() {
         renderLogEmpty();
     });
 
+    // 关于：弹窗里有版本、作者、仓库、许可和检查更新（以前只弹一条 toast，
+    // 报问题时要的东西一样都给不了）。
     $('btn-about').addEventListener('click', () => {
-        const status = state.status;
-        toast(status
-            ? `RipPatch ${status.version} · ${status.webView2 ?? status.shell}`
-            : 'RipPatch', 'info', 6000);
+        openAboutDialog();
+    });
+
+    // F1 打开关于：传统软件的肌肉记忆，和弹窗里的「关闭」对称。
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'F1' && !isAboutOpen()) {
+            event.preventDefault();
+            openAboutDialog();
+        }
     });
 
     // 首页不再有拖拽区：浏览器限制拿不到拖入文件的绝对路径，
     // 留着只会让用户拖进来后收到一句「不支持」。直接用两个选择按钮。
+}
+
+// ---------------------------------------------------------------- 关于 / 更新
+
+/** 启动时静默检查到的更新。关于弹窗打开时直接显示，不用再等一次网络。 */
+let knownUpdate = null;
+
+/** 关于弹窗里的图标。和标题栏同源，但渐变 id 必须换 ——
+    SVG 的 id 是全文档唯一的，两处用同一个 id 会互相抢定义。 */
+const ABOUT_LOGO = `<svg viewBox="0 0 128 128" width="46" height="46" aria-hidden="true">
+    <defs>
+        <linearGradient id="about-accent" x1="0.1" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#6ad6ff"/><stop offset="1" stop-color="#0078d4"/>
+        </linearGradient>
+        <linearGradient id="about-patch" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#9fe9ff"/><stop offset="1" stop-color="#3aa8e0"/>
+        </linearGradient>
+    </defs>
+    <path d="M14 42 L62 18 L62 90 L14 114 Z" fill="url(#about-accent)"/>
+    <path d="M14 42 L62 18 L114 42 L66 70 Z" fill="#8fdcff" opacity="0.34"/>
+    <path d="M66 18 L114 42 L114 88 L66 64" fill="none" stroke="#4cc2ff"
+          stroke-opacity="0.7" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
+    <g transform="rotate(-14 96 40)">
+        <rect x="68" y="14" width="52" height="42" rx="9" fill="url(#about-patch)"/>
+        <path d="M80 28 h28 M80 42 h28" stroke="#0b2130" stroke-opacity="0.5"
+              stroke-width="6" stroke-linecap="round"/>
+    </g>
+</svg>`;
+
+function isAboutOpen() {
+    return Boolean($('about-overlay'));
+}
+
+/** 用系统浏览器打开外部链接。失败要说清楚，不能点了没反应。 */
+async function openExternal(url) {
+    if (!url) {
+        return;
+    }
+    try {
+        const result = await api.openUrl(url);
+        if (!result?.opened) {
+            toast(result?.error ?? t('about.openFailed'), 'error', 6000);
+        }
+    } catch (error) {
+        toast(`${t('about.openFailed')}：${error.message}`, 'error', 6000);
+    }
+}
+
+function aboutRow(labelKey, valueNode) {
+    const row = document.createElement('div');
+    row.className = 'about__row';
+    const dt = document.createElement('dt');
+    dt.textContent = t(labelKey);
+    const dd = document.createElement('dd');
+    dd.append(valueNode);
+    row.append(dt, dd);
+    return row;
+}
+
+/** 一排「文字 + ↗」的链接按钮。用 button 而不是 <a>：<a> 会把整个 WebView 导航走。 */
+function aboutLink(text, url, title) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'about__link';
+    button.textContent = text;
+    button.title = title ?? url;
+    button.addEventListener('click', () => openExternal(url));
+    return button;
+}
+
+/**
+ * 关于弹窗：版本、作者、仓库、运行环境、许可，外加检查更新。
+ *
+ * <p>信息尽量来自 <c>/api/about</c>（后端一处定义，换仓库不用改前端）；
+ * 接口挂了也照样能开 —— 至少版本号和运行环境还能显示，这正是有人点「关于」的时候想看的。</p>
+ */
+async function openAboutDialog() {
+    if (isAboutOpen()) {
+        return;
+    }
+
+    let info = null;
+    try {
+        info = await api.about();
+    } catch (error) {
+        console.error('About info failed', error);
+    }
+
+    const overlay = document.createElement('div');
+    overlay.className = 'dialog-overlay';
+    overlay.id = 'about-overlay';
+    overlay.innerHTML = `
+        <div class="dialog dialog--about" role="dialog" aria-modal="true" aria-labelledby="about-title">
+            <div class="about__head">
+                <div class="about__logo">${ABOUT_LOGO}</div>
+                <div class="about__titles">
+                    <h2 class="dialog__title" id="about-title"></h2>
+                    <p class="about__tagline"></p>
+                </div>
+            </div>
+            <dl class="about__rows"></dl>
+            <div class="about__update">
+                <div class="about__update-row">
+                    <fluent-button appearance="subtle" id="about-check"></fluent-button>
+                    <span class="about__status" id="about-status"></span>
+                    <fluent-button appearance="subtle" id="about-action" hidden></fluent-button>
+                </div>
+                <details class="about__notes" id="about-notes" hidden>
+                    <summary></summary>
+                    <pre class="about__notes-body" id="about-notes-body"></pre>
+                </details>
+                <label class="check-row about__auto">
+                    <fluent-checkbox id="about-auto"></fluent-checkbox>
+                    <span class="check-row__text"></span>
+                </label>
+            </div>
+            <div class="dialog__actions">
+                <fluent-button appearance="subtle" id="about-copy"></fluent-button>
+                <fluent-button appearance="accent" id="about-ok"></fluent-button>
+            </div>
+        </div>`;
+
+    overlay.querySelector('#about-title').textContent = info?.app ?? 'RipPatch';
+    overlay.querySelector('.about__tagline').textContent = t('about.tagline');
+
+    // ---- 信息行 ----
+    const rows = overlay.querySelector('.about__rows');
+    const version = info?.version ?? state.status?.version ?? '—';
+    rows.append(aboutRow(
+        'about.version',
+        document.createTextNode(info?.isDebug ? `${version} · ${t('about.dev')}` : version),
+    ));
+
+    if (info?.author) {
+        rows.append(aboutRow('about.author', aboutLink(info.author, info.authorUrl ?? info.repoUrl, info.authorUrl)));
+    }
+    if (info?.repoUrl) {
+        // 去掉 https:// 前缀，省得这一行太长被省略号截掉
+        rows.append(aboutRow('about.repo', aboutLink(info.repoUrl.replace(/^https?:\/\//, ''), info.repoUrl)));
+    }
+
+    const runtime = [
+        info?.os,
+        info?.arch,
+        info?.webView2 ? `WebView2 ${info.webView2}` : null,
+    ].filter(Boolean).join(' · ');
+    const runtimeFallback = state.status?.webView2 ? `WebView2 ${state.status.webView2}` : null;
+    if (runtime || runtimeFallback) {
+        rows.append(aboutRow('about.runtime', document.createTextNode(runtime || runtimeFallback)));
+    }
+
+    if (info?.license) {
+        const wrap = document.createElement('span');
+        wrap.textContent = info.license;
+        if (info.licensesDir) {
+            wrap.append(' · ');
+            const button = document.createElement('button');
+            button.type = 'button';
+            // --local：这一项是打开本机目录，不是外链，不该带 ↗ 箭头
+            button.className = 'about__link about__link--local';
+            button.textContent = t('about.licenses');
+            button.addEventListener('click', async () => {
+                try {
+                    const result = await api.openFolder(info.licensesDir);
+                    if (!result?.opened) {
+                        toast(result?.error ?? t('about.openFailed'), 'error', 6000);
+                    }
+                } catch (error) {
+                    toast(error.message, 'error', 6000);
+                }
+            });
+            wrap.append(button);
+        }
+        rows.append(aboutRow('about.license', wrap));
+    }
+
+    // ---- 更新区 ----
+    const checkButton = overlay.querySelector('#about-check');
+    const status = overlay.querySelector('#about-status');
+    const action = overlay.querySelector('#about-action');
+    const notes = overlay.querySelector('#about-notes');
+    const notesBody = overlay.querySelector('#about-notes-body');
+    checkButton.textContent = t('about.check');
+    notes.querySelector('summary').textContent = t('about.notes');
+
+    const ui = {
+        status,
+        action,
+        notes,
+        notesBody,
+        actionUrl: info?.releasesUrl ?? null,
+        busy: false,
+        setAction(label, url) {
+            action.textContent = label;
+            action.hidden = false;
+            this.actionUrl = url ?? info?.releasesUrl ?? null;
+        },
+        clearAction() {
+            action.hidden = true;
+        },
+    };
+
+    checkButton.addEventListener('click', () => {
+        if (!ui.busy) {
+            runUpdateCheck(ui, checkButton);
+        }
+    });
+    action.addEventListener('click', () => openExternal(ui.actionUrl));
+
+    // 启动时已经查到新版本了就直接显示，别让用户再点一次。
+    if (knownUpdate) {
+        renderUpdateState(ui, knownUpdate);
+    }
+
+    // ---- 启动时自动检查 ----
+    const auto = overlay.querySelector('#about-auto');
+    auto.checked = readStored('arp.autoCheck') !== 'false';
+    overlay.querySelector('.about__auto .check-row__text').textContent = t('about.autoCheck');
+    auto.addEventListener('change', () => {
+        writeStored('arp.autoCheck', auto.checked ? 'true' : 'false');
+    });
+
+    // ---- 底部按钮 ----
+    overlay.querySelector('#about-copy').textContent = t('about.copy');
+    overlay.querySelector('#about-copy').addEventListener('click', () => {
+        copyText(buildDiagnostics(info));
+    });
+
+    const close = () => {
+        overlay.remove();
+        document.removeEventListener('keydown', onKey);
+    };
+    const onKey = (event) => {
+        if (event.key === 'Escape') {
+            close();
+        }
+    };
+
+    overlay.querySelector('#about-ok').textContent = t('common.close');
+    overlay.querySelector('#about-ok').addEventListener('click', close);
+    overlay.addEventListener('mousedown', (event) => {
+        if (event.target === overlay) {
+            close();
+        }
+    });
+    // Esc 只在弹窗开着时才有意义，挂在 document 上才能不管焦点在哪都收得到。
+    document.addEventListener('keydown', onKey);
+
+    document.body.append(overlay);
+    overlay.querySelector('#about-ok').focus();
+}
+
+/** 检查更新：按钮转圈 → 按结果改状态行。失败不抛错，交给状态行说话。 */
+async function runUpdateCheck(ui, button) {
+    ui.busy = true;
+    button.disabled = true;
+    ui.clearAction();
+    ui.status.dataset.state = 'busy';
+    ui.status.textContent = t('about.checking');
+    ui.notes.hidden = true;
+
+    try {
+        renderUpdateState(ui, await api.checkUpdate());
+    } catch (error) {
+        console.error('Update check failed', error);
+        renderUpdateState(ui, { status: 'offline' });
+    } finally {
+        ui.busy = false;
+        button.disabled = false;
+    }
+}
+
+function renderUpdateState(ui, result) {
+    const statusKey = result?.status ?? 'failed';
+    ui.status.dataset.state = statusKey;
+    ui.notes.hidden = true;
+
+    if (statusKey === 'update') {
+        knownUpdate = result;
+        updateAboutBadge(result);
+        ui.status.textContent = t('about.newVersion', null, { version: result.latest ?? '?' });
+        ui.setAction(t('about.download'), result.url);
+        if (result.notes) {
+            ui.notes.hidden = false;
+            ui.notesBody.textContent = result.notes;
+        }
+        return;
+    }
+
+    if (statusKey === 'current') {
+        ui.status.textContent = t('about.upToDate', null, { version: result?.current ?? state.status?.version ?? '?' });
+        ui.clearAction();
+        return;
+    }
+
+    if (statusKey === 'noRelease') {
+        ui.status.textContent = t('about.noRelease');
+        ui.clearAction();
+        return;
+    }
+
+    // 连不上 / 限额 / 其它失败：给一条能自己往下走的路，别只是报个错。
+    ui.status.textContent = statusKey === 'rateLimited' ? t('about.rateLimited') : t('about.offline');
+    ui.setAction(t('about.openReleases'), ui.actionUrl);
+}
+
+/** 在左侧「关于」按钮上点一个小圆点，表示有新版。 */
+function updateAboutBadge(result) {
+    const button = $('btn-about');
+    if (!button) {
+        return;
+    }
+    button.dataset.update = '1';
+    button.title = t('about.newVersion', null, { version: result?.latest ?? '' });
+}
+
+/**
+ * 启动后静默检查一次更新。
+ *
+ * <p>默认开启，用户在关于弹窗里取消勾选就不再查。失败一律静默：
+ * 这个工具是离线的，正在导入导出时冒出一条「连不上 GitHub」纯属添乱。</p>
+ */
+function scheduleStartupUpdateCheck() {
+    if (readStored('arp.autoCheck') === 'false') {
+        return;
+    }
+    setTimeout(async () => {
+        try {
+            const result = await api.checkUpdate();
+            if (result?.status === 'update') {
+                knownUpdate = result;
+                updateAboutBadge(result);
+            }
+        } catch {
+            // 没联网 / 被墙：本来就只是顺手查一下，不打扰。
+        }
+    }, 4000);
+}
+
+/** 「复制诊断信息」：报问题时贴这一坨，比让用户描述环境可靠。 */
+function buildDiagnostics(info) {
+    const version = info?.version ?? state.status?.version ?? '?';
+    const lines = [`${info?.app ?? 'RipPatch'} ${version}${info?.isDebug ? ' (dev)' : ''}`];
+    const runtime = [info?.os, info?.arch].filter(Boolean).join(' · ');
+    if (runtime) {
+        lines.push(runtime);
+    }
+    if (info?.runtime) {
+        lines.push(info.runtime);
+    }
+    if (info?.webView2) {
+        lines.push(`WebView2 ${info.webView2}`);
+    } else if (state.status?.shell) {
+        lines.push(`Shell ${state.status.shell}`);
+    }
+    if (state.status?.settingsPath) {
+        lines.push(`Settings ${state.status.settingsPath}`);
+    }
+    return lines.join('\n');
 }
 
 // ---------------------------------------------------------------- 启动
@@ -3757,6 +4384,9 @@ async function main() {
     }
 
     setInterval(refreshStatus, 15000);
+
+    // 延迟几秒再查更新：启动瞬间要抢的东西已经够多了。
+    scheduleStartupUpdateCheck();
 }
 
 main().catch((error) => {

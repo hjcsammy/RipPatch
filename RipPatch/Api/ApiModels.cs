@@ -279,6 +279,43 @@ public sealed record PresetDto(string Id, string Only, bool Strict);
 public sealed record SettingsUpdateRequest(Dictionary<string, string?> Values);
 public sealed record LanguageRequest(string? Language);
 
+/// <summary>关于弹窗要显示的应用信息。</summary>
+/// <param name="IsDebug">调试构建：版本号来自源码，可能领先线上。</param>
+/// <param name="LicensesDir">许可文件目录（exe 旁边的 licenses\），找不到为 null。</param>
+public sealed record AboutDto(
+	string App,
+	string Version,
+	bool IsDebug,
+	string Author,
+	string AuthorUrl,
+	string RepoUrl,
+	string ReleasesUrl,
+	string IssuesUrl,
+	string License,
+	string? LicensesDir,
+	string? Os,
+	string? Arch,
+	string? Runtime,
+	string? WebView2);
+
+/// <summary>
+/// 检查更新的结果。
+/// <para>Status 取值：<c>update</c> 有新版本 / <c>current</c> 已最新 /
+/// <c>noRelease</c> 线上还没发过正式版 / <c>rateLimited</c> 请求限额用光 /
+/// <c>offline</c> 连不上 / <c>failed</c> 其它失败。</para>
+/// </summary>
+public sealed record UpdateCheckDto(
+	string Status,
+	string Current,
+	string? Latest,
+	string? Url,
+	string? PublishedAt,
+	string? Notes);
+
+public sealed record OpenUrlRequest(string? Url);
+
+public sealed record OpenUrlResult(bool Opened, string? Url, string? Error);
+
 [JsonSerializable(typeof(StatusDto))]
 [JsonSerializable(typeof(StatsDto))]
 [JsonSerializable(typeof(TreeNodeDto))]
@@ -313,6 +350,10 @@ public sealed record LanguageRequest(string? Language);
 [JsonSerializable(typeof(TextSnippetDto[]))]
 [JsonSerializable(typeof(SettingsUpdateRequest))]
 [JsonSerializable(typeof(LanguageRequest))]
+[JsonSerializable(typeof(AboutDto))]
+[JsonSerializable(typeof(UpdateCheckDto))]
+[JsonSerializable(typeof(OpenUrlRequest))]
+[JsonSerializable(typeof(OpenUrlResult))]
 [JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(int))]
 [JsonSerializable(typeof(string))]

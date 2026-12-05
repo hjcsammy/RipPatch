@@ -23,6 +23,17 @@
             }
             document.documentElement.dataset.theme = effective;
             document.documentElement.style.colorScheme = effective;
+
+            // 动效强度也得在首屏定好：用户关掉动画时，
+            // 不该先让他看一遍首屏进场再突然静止。
+            var motion = 'auto';
+            try {
+                var savedMotion = localStorage.getItem('arp.motion');
+                if (savedMotion === 'auto' || savedMotion === 'full' || savedMotion === 'off') {
+                    motion = savedMotion;
+                }
+            } catch (e) { /* 同上 */ }
+            document.documentElement.dataset.motion = motion;
         })();
     </script>
     <link rel="stylesheet" href="css/app.css" />
@@ -263,6 +274,9 @@
                         <fluent-text-input class="field" id="export-path" data-i18n-placeholder="export.pathPlaceholder"></fluent-text-input>
                         <fluent-button appearance="outline" id="btn-pick-output" data-i18n="export.pickDir"></fluent-button>
                     </div>
+                    <!-- 目录为空时就地报错：错误贴着出错的框，比右下角 toast 好定位。
+                         用 role="alert" 让读屏软件也念出来。 -->
+                    <p class="field-error" id="export-path-error" role="alert" hidden></p>
                     <label class="check-row">
                         <fluent-checkbox id="export-subfolder"></fluent-checkbox>
                         <span class="check-row__text" data-i18n="export.subfolder"></span>

@@ -13,7 +13,46 @@
 }
 
 /* 背景光晕：让空界面不显得死板，纯装饰所以 pointer-events: none */
-* 首页品牌图标 */
+
+/* 首屏进场：图标 → 标题 → 说明 → 按钮 → 数据，依次上浮。
+   只做 opacity + 位移，都是合成层属性，不会触发重排。
+   用 backwards 填充（不是 both）：动画播完就把样式交还回去，
+   以后想在这几个元素上再挂过渡不会被填充值压住。 */
+.welcome__logo,
+.welcome h1,
+.welcome__lead,
+.welcome__actions,
+.welcome__facts {
+    animation: hero-in var(--dur-slow) var(--ease-decel) backwards;
+}
+
+.welcome__logo {
+    animation-delay: 40ms;
+}
+
+.welcome h1 {
+    animation-delay: 80ms;
+}
+
+.welcome__lead {
+    animation-delay: 120ms;
+}
+
+.welcome__actions {
+    animation-delay: 160ms;
+}
+
+.welcome__facts {
+    animation-delay: 200ms;
+}
+
+@keyframes hero-in {
+    from {
+        opacity: 0;
+        translate: 0 10px;
+    }
+}
+
 .welcome__logo {
     margin-bottom: 18px;
     /* 轻微发光，和右上角的 accent 光晕呼应 */
@@ -682,12 +721,33 @@ body.is-resizing {
     color: var(--colorNeutralForeground3, #9a9a9a);
 }
 
+/* 展开/收起做高度动画。height: 0 → auto 不能过渡，这里用
+   grid-template-rows 从 0fr 到 1fr —— 不需要知道子树有多高。
+   代价是内容得包一层：行高在父网格上变，真正被裁掉的是内层。 */
 .tree-node__children {
-    display: none;
+    display: grid;
+    grid-template-rows: 0fr;
+    transition: grid-template-rows var(--dur-base) var(--ease);
 }
 
 .tree-node.is-open > .tree-node__children {
-    display: block;
+    grid-template-rows: 1fr;
+}
+
+.tree-node__children-inner {
+    /* min-height: 0 必须写：网格项默认最小高度等于内容高度，不写压不下去 */
+    min-height: 0;
+    overflow: hidden;
+    /* 折叠时高度是 0，但子节点还在 DOM 里，里面的按钮照样能被 Tab 选中。
+       必须关掉 visibility 才能退出焦点顺序；延迟到收起动画结束再关，
+       否则内容先消失、只剩一块空白在缩。 */
+    visibility: hidden;
+    transition: visibility 0s var(--dur-base);
+}
+
+.tree-node.is-open > .tree-node__children > .tree-node__children-inner {
+    visibility: visible;
+    transition-delay: 0s;
 }
 
 /* ---------- 设置 ---------- */
@@ -923,7 +983,7 @@ body.is-resizing {
     place-items: center;
     background: rgb(0 0 0 / 55%);
     backdrop-filter: blur(2px);
-    animation: overlay-in 120ms var(--ease);
+    animation: overlay-in var(--dur-fast, 160ms) var(--ease);
 }
 
 /* 「看全文」弹窗默认是隐藏的（index.html 上带 hidden）。
@@ -946,6 +1006,16 @@ body.is-resizing {
     background: var(--colorNeutralBackground1, #212121);
     border: 1px solid var(--colorNeutralStroke2, #2b2b2b);
     box-shadow: 0 24px 64px rgb(0 0 0 / 55%);
+    /* 遮罩淡入 + 对话框从 96% 放大到 100%：两层一起动才有「弹出来」的层次，
+       只淡遮罩会显得对话框是凭空贴上去的。 */
+    animation: dialog-in var(--dur-base, 220ms) var(--ease-decel);
+}
+
+@keyframes dialog-in {
+    from {
+        opacity: 0;
+        scale: 0.96;
+    }
 }
 
 .dialog__title {
@@ -980,6 +1050,174 @@ body.is-resizing {
 
 .dialog--confirm {
     width: min(460px, calc(100vw - 64px));
+}
+
+/* ---------- 关于弹窗 ---------- */
+
+.dialog--about {
+    width: min(560px, calc(100vw - 64px));
+}
+
+.about__head {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    margin-bottom: 16px;
+}
+
+.about__logo {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 56px;
+    height: 56px;
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    filter: drop-shadow(0 6px 18px rgb(76 194 255 / 22%));
+}
+
+.about__titles {
+    min-width: 0;
+}
+
+.about__titles .dialog__title {
+    margin: 0;
+    font-size: 18px;
+}
+
+.about__tagline {
+    margin: 3px 0 0;
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--colorNeutralForeground3, #9a9a9a);
+}
+
+/* 信息行：左边标签定宽，右边值可换行 */
+.about__rows {
+    display: flex;
+    flex-direction: column;
+    margin: 0;
+    padding: 0;
+}
+
+.about__row {
+    display: grid;
+    grid-template-columns: 72px minmax(0, 1fr);
+    gap: 10px;
+    align-items: baseline;
+    padding: 5px 0;
+    border-top: 1px solid var(--colorNeutralStroke3, #232323);
+}
+
+.about__row:first-child {
+    border-top: 0;
+}
+
+.about__row dt {
+    font-size: 12px;
+    color: var(--colorNeutralForeground3, #9a9a9a);
+}
+
+.about__row dd {
+    margin: 0;
+    font-size: 13px;
+    word-break: break-word;
+}
+
+/* 文字按钮做成链接的样子。不能直接用 <a>：那会把整个 WebView 导航走，
+   界面就没了（桌面壳里没有地址栏可以后退）。 */
+.about__link {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--accent);
+    font: inherit;
+    font-size: 13px;
+    text-align: left;
+    word-break: break-all;
+    cursor: pointer;
+}
+
+.about__link::after {
+    content: "↗";
+    margin-left: 3px;
+    font-size: 11px;
+    opacity: 0.75;
+}
+
+/* 打开的是本机目录，不是网页：不加「外链」箭头，免得点了才发现跳的是资源管理器 */
+.about__link--local::after {
+    content: none;
+}
+
+.about__link:hover {
+    text-decoration: underline;
+}
+
+/* ---------- 关于弹窗：检查更新 ---------- */
+
+.about__update {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+}
+
+.about__update-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 32px;
+}
+
+.about__status {
+    flex: 1;
+    min-width: 0;
+    font-size: 12.5px;
+    color: var(--colorNeutralForeground3, #9a9a9a);
+    transition: color var(--dur-fast) var(--ease);
+}
+
+/* 有新版本用强调色（不是错误色）；连不上/限额用警告色，
+   但要浅一档 —— 这不算出错，只是没查到。 */
+.about__status[data-state="update"] {
+    color: var(--accent);
+    font-weight: 600;
+}
+
+.about__status[data-state="offline"],
+.about__status[data-state="failed"],
+.about__status[data-state="rateLimited"] {
+    color: var(--warn-fg);
+}
+
+.about__notes {
+    margin-top: 8px;
+    font-size: 12px;
+    color: var(--colorNeutralForeground2, #d6d6d6);
+}
+
+.about__notes summary {
+    cursor: pointer;
+    color: var(--colorNeutralForeground3, #9a9a9a);
+}
+
+.about__notes-body {
+    margin: 8px 0 0;
+    max-height: 160px;
+    overflow: auto;
+    padding: 8px 10px;
+    border-radius: 6px;
+    border: 1px solid var(--colorNeutralStroke3, #232323);
+    background: var(--colorNeutralBackground2, #1a1a1a);
+    font: 12px/1.55 "Cascadia Code", "Consolas", ui-monospace, monospace;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+
+.about__auto {
+    margin-top: 10px;
+    font-size: 12px;
+    color: var(--colorNeutralForeground3, #9a9a9a);
 }
 
 /* 「看全文」弹窗：大号只读弹窗。配置表动辄几千行，宽度和高度都要给够。 */
@@ -1113,6 +1351,12 @@ body.is-resizing {
     font-size: 11.5px;
     cursor: pointer;
     flex: none;
+    transition: border-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease),
+        scale var(--dur-quick) var(--ease);
+}
+
+.lang-switch:active {
+    scale: 0.96;
 }
 
 .lang-switch:hover {
@@ -1272,6 +1516,43 @@ body.is-resizing {
 .settings__name {
     display: block;
     font-size: 13px;
+}
+
+/* 动效强度：三段开关（跟随系统 / 始终播放 / 关闭）。
+   和视图切换那个 toggle 一套观感，但按钮带文字，所以用 padding 撑宽度。 */
+.motion-switch {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 8px;
+    border: 1px solid var(--colorNeutralStroke2, #2b2b2b);
+    background: var(--surface-alt, rgb(255 255 255 / 6%));
+}
+
+.motion-switch__btn {
+    padding: 4px 12px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-muted, #9aa0aa);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+    transition: background var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease),
+        scale var(--dur-quick) var(--ease);
+}
+
+.motion-switch__btn:hover {
+    color: var(--text, #e6e8ec);
+}
+
+.motion-switch__btn:active {
+    scale: 0.94;
+}
+
+.motion-switch__btn.is-active {
+    background: var(--accent-soft, rgb(96 132 255 / 26%));
+    color: var(--accent, #6b8cff);
 }
 
 /* 导出页：输入框与「浏览」按钮同一行 */
@@ -1701,9 +1982,10 @@ fluent-checkbox {
     to { transform: rotate(360deg); }
 }
 
-/* 减少动态效果的用户不要转圈，改成静态提示 */
+/* 减少动态效果的用户不要转圈，改成静态提示。
+   设置里显式选「始终播放」的人除外（见 app.css 末尾的动效总开关）。 */
 @media (prefers-reduced-motion: reduce) {
-    .spinner {
+    :root:not([data-motion="full"]) .spinner {
         animation: none;
         border-top-color: var(--border-strong, #3a4150);
     }
