@@ -1,4 +1,5 @@
 using AssetRipper.Export.UnityProjects;
+using AssetRipper.Import.Logging;
 using AssetRipper.IO.Files;
 using AssetRipper.Processing;
 using RipPatch.Patching;
@@ -21,6 +22,18 @@ internal static class NativePluginsPatch
     /// </summary>
     public static readonly Dictionary<string, string> PendingPackages = new(StringComparer.OrdinalIgnoreCase);
 
+    public static int LastDllsRemoved { get; private set; }
+    public static int LastDllsKept { get; private set; }
+    public static int LastMetasWritten { get; private set; }
+
+    public static void ResetForExport()
+    {
+        PendingPackages.Clear();
+        LastDllsRemoved = 0;
+        LastDllsKept = 0;
+        LastMetasWritten = 0;
+    }
+
     /// <summary>
     /// 把 <see cref="PendingPackages"/> 汇总打印一行（导出结束时调用）。
     /// 实际写清单由 <see cref="PackageManifestPatch.AddDependencies"/> 在插件处理完时完成。
@@ -33,7 +46,8 @@ internal static class NativePluginsPatch
         }
         string list = string.Join(", ", PendingPackages.Select(static p =>
             string.IsNullOrEmpty(p.Value) ? p.Key : $"{p.Key}@{p.Value}"));
-        Console.WriteLine($"[Plugins] {PendingPackages.Count} packaged DLL(s) replaced with UPM dependencies: {list}");
+        Logger.Info(LogCategory.Export,
+            $"[Plugins] {PendingPackages.Count} packaged DLL(s) replaced with UPM dependencies: {list}");
     }
     /// <summary>
     /// Harmony Postfix: 导出 Unity 项目完成后，把游戏数据目录 (GameName_Data) 下
@@ -94,6 +108,9 @@ internal static class NativePluginsPatch
 
             (int metas, int removed, int kept) = NativePluginsPostProcess.Run(
                 assetsDirectory, PendingPackages, referenced, AppState.RemovePackagedDlls);
+            LastMetasWritten = metas;
+            LastDllsRemoved = removed;
+            LastDllsKept = kept;
             Console.WriteLine(
                 $"[Plugins] wrote {metas} importer .meta file(s), " +
                 $"replaced {removed} packaged DLL(s), kept {kept} referenced DLL(s)");

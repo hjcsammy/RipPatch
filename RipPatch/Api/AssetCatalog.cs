@@ -47,6 +47,8 @@ internal static class AssetCatalog
 			_entries = null;
 			_version++;
 		}
+		// 资源索引换了，反向引用和场景树缓存也必须一起作废。
+		ReferenceIndex.Invalidate();
 	}
 
 	private static List<AssetEntry> Entries

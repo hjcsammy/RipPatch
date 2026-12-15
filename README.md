@@ -147,10 +147,17 @@ share the same root cause):
 
 ## Known limitations
 
-**Scripts cannot be recovered when the IL2CPP metadata is encrypted.**
+**Scripts cannot be recovered automatically when the IL2CPP metadata is encrypted.**
 If `global-metadata.dat` does not start with `AF 1B B1 FA`, it has been protected. Assets still
 export fine, but script classes come out empty: component references in Prefabs cannot resolve,
-so UI does not render. This is a data-source problem that cannot be solved at the tool level.
+so UI does not render. This is a data-source problem that cannot be solved automatically at the
+tool level.
+
+You can mitigate it with **dummy DLLs**: point the import page's “Script assemblies folder” at the
+assemblies produced by Il2CppDumper, or pass `--dummy-dll <folder>` on the command line. RipPatch
+loads the top-level DLLs (subfolders are not scanned) before import and uses them for script type
+resolution, restoring class names and fields. Method bodies remain stubs; the real logic is not
+recovered.
 
 **It cannot be packaged as a single exe.**
 Harmony is used for runtime patching, and it needs to load `clrjit.dll` from disk to generate

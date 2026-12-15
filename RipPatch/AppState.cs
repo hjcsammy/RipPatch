@@ -41,6 +41,12 @@ internal static class AppState
     public static bool ShaderAsm;
 
     /// <summary>
+    /// 可选的用户 dummy DLL 目录。非空时，在读取资源前用它替代游戏自带的脚本程序集；
+    /// 用于 IL2CPP metadata 无法解析、需要用户提供 Il2CppDumper 输出的场景。
+    /// </summary>
+    public static string? DummyAssemblyDirectory;
+
+    /// <summary>
     /// <c>--remove-packaged-dlls</c>：删掉「其实是 UPM 包产物」的裸 DLL。
     ///
     /// <para><b>默认关闭。</b>删掉 DLL 会让工程里所有指向它的脚本引用变成悬空

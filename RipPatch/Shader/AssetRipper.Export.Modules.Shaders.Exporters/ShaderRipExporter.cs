@@ -6,6 +6,7 @@ using AssetRipper.Export.Modules.Shaders.Exporters.DirectX;
 using AssetRipper.Export.Modules.Shaders.Exporters.USCDirectX;
 using AssetRipper.Export.UnityProjects;
 using AssetRipper.Export.UnityProjects.Shaders;
+using AssetRipper.Import.Logging;
 using AssetRipper.IO.Files;
 using AssetRipper.SourceGenerated.Classes.ClassID_48;
 using AssetRipper.SourceGenerated.Extensions.Enums.Shader;
@@ -31,12 +32,15 @@ public sealed class ShaderRipperExporter : ShaderExporterBase
 {
     private static ShaderDisassemblyExporter? _fallbackExporter;
     private static int _reported;
+    private static readonly object s_qualityLock = new();
+    private static readonly Dictionary<string, string> s_degradedPaths = new(StringComparer.OrdinalIgnoreCase);
 
     public override bool Export(IExportContainer container, IUnityObjectBase asset,
                                 string path, FileSystem fileSystem)
     {
             Interlocked.Increment(ref _calls);
-            bool produced = TryProduce(asset, out string? text, out ShaderResult? result, AppState.ShaderAsm);
+            bool produced = TryProduce(asset, AppState.ShaderAsm, out string? text,
+                out ShaderResult? result, out bool usedGlslFallback);
             if (AppState.ShaderAsm && asset is IShader shader)
             {
                 // 原始产物与反编译结果互不影响：即使翻译失败、退回 GLSL 文本，
@@ -56,15 +60,97 @@ public sealed class ShaderRipperExporter : ShaderExporterBase
                 using Stream stream = fileSystem.File.Create(path);
                 using var writer = new StreamWriter(stream, new UTF8Encoding(false));
                 writer.Write(text);
-                Interlocked.Increment(ref _ok);
+                if (usedGlslFallback)
+                {
+                    Interlocked.Increment(ref _glslFallback);
+                    RecordDegraded(path, asset);
+                }
+                else
+                {
+                    Interlocked.Increment(ref _fullDecompiled);
+                }
                 return true;
             }
 
-            Interlocked.Increment(ref _fallback);
+            Interlocked.Increment(ref _disassemblyFallback);
+            RecordDegraded(path, asset);
             return Fallback(container, asset, path, fileSystem);
         }
 
-        private static int _calls, _ok, _fallback, _nullModel, _threw;
+        private static int _calls, _fullDecompiled, _glslFallback, _disassemblyFallback, _nullModel, _threw;
+
+        /// <summary>每次导出后展示的 Shader 反编译统计。</summary>
+        public readonly record struct ShaderExportStats(
+            int Calls,
+            int FullDecompiled,
+            int GlslFallback,
+            int DisassemblyFallback,
+            int NullModel,
+            int Threw);
+
+        public static ShaderExportStats GetStats() => new(
+            Volatile.Read(ref _calls),
+            Volatile.Read(ref _fullDecompiled),
+            Volatile.Read(ref _glslFallback),
+            Volatile.Read(ref _disassemblyFallback),
+            Volatile.Read(ref _nullModel),
+            Volatile.Read(ref _threw));
+
+        /// <summary>导出过程中产生了降级/失败 Shader 的资源路径，路径是实际写出文件的路径。</summary>
+        public static IReadOnlyDictionary<string, string> GetDegradedPaths()
+        {
+            lock (s_qualityLock)
+            {
+                return new Dictionary<string, string>(s_degradedPaths, StringComparer.OrdinalIgnoreCase);
+            }
+        }
+
+        public static void ResetStats()
+        {
+            Interlocked.Exchange(ref _calls, 0);
+            Interlocked.Exchange(ref _fullDecompiled, 0);
+            Interlocked.Exchange(ref _glslFallback, 0);
+            Interlocked.Exchange(ref _disassemblyFallback, 0);
+            Interlocked.Exchange(ref _nullModel, 0);
+            Interlocked.Exchange(ref _threw, 0);
+            Interlocked.Exchange(ref _reported, 0);
+            lock (s_qualityLock)
+            {
+                s_degradedPaths.Clear();
+            }
+        }
+
+        private static void RecordDegraded(string path, IUnityObjectBase asset)
+        {
+            string name;
+            try
+            {
+                name = asset.GetBestName();
+            }
+            catch
+            {
+                name = asset.ClassName;
+            }
+            lock (s_qualityLock)
+            {
+                s_degradedPaths[path] = name;
+            }
+        }
+
+        /// <summary>
+        /// 健康检查用：不把结果计入导出统计，只判断能否反编译以及是否退回 GLSL。
+        /// 字段结构/资源数据在导入后不变，健康检查可以安全地调用它。
+        /// </summary>
+        public static bool TryDecompileForHealth(IUnityObjectBase asset, out bool fullDecompile)
+        {
+            fullDecompile = false;
+            if (!TryProduce(asset, false, out _, out _, out bool usedGlslFallback, trackStats: false))
+            {
+                return false;
+            }
+            fullDecompile = !usedGlslFallback;
+            return true;
+        }
 
         /// <summary>
         /// 把 shader 反编译成 ShaderLab 文本，供 UI 预览使用（不落盘）。
@@ -74,7 +160,7 @@ public sealed class ShaderRipperExporter : ShaderExporterBase
         /// <returns>成功时返回文本；两条路径都失败时返回 null。</returns>
         public static string? TryDecompile(IUnityObjectBase asset)
         {
-        return TryProduce(asset, out string? text, out _) ? text : null;
+        return TryProduce(asset, false, out string? text, out _, out _, trackStats: false) ? text : null;
         }
 
         /// <summary>
@@ -83,11 +169,12 @@ public sealed class ShaderRipperExporter : ShaderExporterBase
         /// rendered into memory as the fallback, matching what
         /// <see cref="Fallback"/> would have written to disk.
         /// </summary>
-        private static bool TryProduce(IUnityObjectBase asset, out string? text,
-            out ShaderResult? result, bool includeDxbc = false)
+        private static bool TryProduce(IUnityObjectBase asset, bool includeDxbc,
+            out string? text, out ShaderResult? result, out bool usedGlslFallback, bool trackStats = true)
         {
             text = null;
             result = null;
+            usedGlslFallback = false;
             if (asset is not IShader shader)
                 return false;
 
@@ -96,7 +183,10 @@ public sealed class ShaderRipperExporter : ShaderExporterBase
                 ShaderModel? model = ShaderModelBridge.From(shader, PlatformExporter);
                 if (model == null)
                 {
-                    Interlocked.Increment(ref _nullModel);
+                    if (trackStats)
+                    {
+                        Interlocked.Increment(ref _nullModel);
+                    }
                 }
                 else
                 {
@@ -112,7 +202,10 @@ public sealed class ShaderRipperExporter : ShaderExporterBase
         }
             catch (Exception e)
             {
-                Interlocked.Increment(ref _threw);
+                if (trackStats)
+                {
+                    Interlocked.Increment(ref _threw);
+                }
                 Console.WriteLine($"[ShaderRipper] {shader.Name}: {e.GetType().Name}: {e.Message}");
             }
 
@@ -124,6 +217,7 @@ public sealed class ShaderRipperExporter : ShaderExporterBase
                 string raw = Encoding.UTF8.GetString(stream.ToArray());
                 if (string.IsNullOrWhiteSpace(raw)) return false;
                 text = raw;
+                usedGlslFallback = true;
                 return true;
             }
             catch (Exception e)
@@ -136,8 +230,11 @@ public sealed class ShaderRipperExporter : ShaderExporterBase
             /// <summary>Called once the export finishes, so a silent failure is still visible.</summary>
             public static void ReportTally()
             {
-                Console.WriteLine($"[ShaderRipper] export tally: calls={_calls} ok={_ok} " +
-                                  $"fallback={_fallback} nullModel={_nullModel} threw={_threw}");
+                ShaderExportStats stats = GetStats();
+                Logger.Info(LogCategory.Export,
+                    $"[ShaderRipper] export tally: calls={stats.Calls} decompiled={stats.FullDecompiled} " +
+                    $"glslFallback={stats.GlslFallback} disassemblyFallback={stats.DisassemblyFallback} " +
+                    $"nullModel={stats.NullModel} threw={stats.Threw}");
                 if (AppState.ShaderAsm)
                 {
                     ShaderAsmExporter.ReportTally();

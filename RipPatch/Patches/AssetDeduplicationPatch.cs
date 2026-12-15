@@ -44,6 +44,15 @@ internal static class AssetDeduplicationPatch
     private static int s_groups;
     private static int s_removed;
 
+    /// <summary>当前导出（或上一次导出）merged 去除的重复资源数。</summary>
+    public static (int Groups, int Removed) Stats => (s_groups, s_removed);
+
+    public static void ResetStats()
+    {
+        s_groups = 0;
+        s_removed = 0;
+    }
+
     public static void ReportStats()
     {
         if (s_groups == 0)

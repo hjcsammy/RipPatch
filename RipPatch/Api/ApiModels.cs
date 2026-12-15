@@ -120,6 +120,34 @@ public sealed record ComponentTreeDto(
 	string? CollectionPath,
 	IReadOnlyList<ComponentTreeDto> Children);
 
+/// <summary>反向引用：某个资源被另一个资源直接引用（不递归）。</summary>
+/// <param name="ReferenceCount">这个引用方有多少个 PPtr 指向目标资源。</param>
+public sealed record AssetReferrerDto(
+	string PathId,
+	int ClassId,
+	string ClassName,
+	string Name,
+	string Collection,
+	string CollectionPath,
+	string? OriginalPath,
+	int ReferenceCount,
+	IReadOnlyList<string> Fields);
+
+/// <summary>
+/// 反向引用查询结果。索引在导入后后台建立，界面用 State 判断继续轮询还是展示列表。
+/// State: idle / building / ready / failed。
+/// </summary>
+public sealed record AssetReferrersDto(
+	string SourcePathId,
+	string State,
+	int Indexed,
+	int TotalAssets,
+	int TotalReferrers,
+	int TotalReferences,
+	bool Truncated,
+	string? Error,
+	IReadOnlyList<AssetReferrerDto> Items);
+
 /// <summary>工程健康检查报告。</summary>
 public sealed record HealthReportDto(
 	int TotalAssets,
@@ -127,10 +155,50 @@ public sealed record HealthReportDto(
 	int ScriptsResolved,
 	int ScriptsMissing,
 	int PrefabCount,
+	int GameObjectsWithoutComponents,
 	int BrokenReferences,
+	int MaterialCount,
+	int MaterialsMissingShader,
+	int MaterialsDegradedShader,
+	int ShaderCount,
+	int ShadersDegraded,
+	bool Sampled,
+	bool ShaderChecked,
 	IReadOnlyList<HealthIssueDto> Issues);
 
 public sealed record HealthIssueDto(string Severity, string Title, string Detail, int Count);
+
+/// <summary>导出后摘要里的 Shader 反编译计数。</summary>
+public sealed record ShaderExportSummaryDto(
+	int Calls,
+	int FullDecompiled,
+	int GlslFallback,
+	int DisassemblyFallback,
+	int NullModel,
+	int Threw);
+
+/// <summary>容错读取统计；Recovered 对 TypeTree 是恢复成功，对 MonoBehaviour 是挽救成功。</summary>
+public sealed record LenientReadSummaryDto(int Attempts, int Recovered, int Failed);
+
+/// <summary>导出完成后的精简诊断，供导出页直接展示，不替代详细日志。</summary>
+public sealed record ExportSummaryDto(
+	string State,
+	string? OutputPath,
+	string? Error,
+	DateTimeOffset? FinishedAt,
+	ShaderExportSummaryDto Shader,
+	int FallbackMaterials,
+	int ScriptStubsTotal,
+	int ScriptStubsWithFields,
+	int PackagedDllsRemoved,
+	int PackagedDllsKept,
+	IReadOnlyList<string> PackagedDependencies,
+	LenientReadSummaryDto MonoRead,
+	LenientReadSummaryDto TypeTreeRead,
+	int DedupGroups,
+	int DedupRemoved,
+	int FailedFiles,
+	HealthReportDto Health);
 
 /// <summary>设置项的一个枚举选项，带显示名和说明。</summary>
 public sealed record SettingOptionDto(
@@ -220,7 +288,10 @@ public sealed record OpenFolderResultDto(
 
 // ---- 请求体 ----
 
-public sealed record LoadRequest(string[] Paths);
+/// <param name="DummyAssemblyDirectory">
+/// 可选：用户提供的脚本程序集目录（通常来自 Il2CppDumper 的 dummy DLL）。
+/// </param>
+public sealed record LoadRequest(string[] Paths, string? DummyAssemblyDirectory = null);
 /// <summary>
 /// 整包导出请求。
 /// </summary>
@@ -333,6 +404,13 @@ public sealed record OpenUrlResult(bool Opened, string? Url, string? Error);
 [JsonSerializable(typeof(PageDto<AssetRowDto>))]
 [JsonSerializable(typeof(AssetDetailDto))]
 [JsonSerializable(typeof(PropertyDto))]
+[JsonSerializable(typeof(AssetReferrerDto))]
+[JsonSerializable(typeof(AssetReferrersDto))]
+[JsonSerializable(typeof(HealthReportDto))]
+[JsonSerializable(typeof(HealthIssueDto))]
+[JsonSerializable(typeof(ShaderExportSummaryDto))]
+[JsonSerializable(typeof(LenientReadSummaryDto))]
+[JsonSerializable(typeof(ExportSummaryDto))]
 [JsonSerializable(typeof(SettingsDto))]
 [JsonSerializable(typeof(SettingDto))]
 [JsonSerializable(typeof(SettingOptionDto))]

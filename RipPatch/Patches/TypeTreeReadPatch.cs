@@ -46,6 +46,13 @@ internal static class TypeTreeReadPatch
     public static (int Attempts, int Recovered, int Failed) LenientStats =>
         (Volatile.Read(ref s_attempts), Volatile.Read(ref s_recovered), Volatile.Read(ref s_failed));
 
+    public static void ResetLenientStats()
+    {
+        Interlocked.Exchange(ref s_attempts, 0);
+        Interlocked.Exchange(ref s_recovered, 0);
+        Interlocked.Exchange(ref s_failed, 0);
+    }
+
     public static void ReportLenientStats()
     {
         (int attempts, int recovered, int failed) = LenientStats;

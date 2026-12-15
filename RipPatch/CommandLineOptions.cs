@@ -8,6 +8,7 @@ internal static class CommandLineOptions
     public const string OnlyOption = "--only";
     public const string OnlyStrictOption = "--only-strict";
     public const string ShaderAsmOption = "--shader-asm";
+    public const string DummyDllOption = "--dummy-dll";
     public const string RemovePackagedDllsOption = "--remove-packaged-dlls";
         public const string WebOption = "--web";
         public const string LegacyUiOption = "--legacy-ui";
@@ -31,6 +32,11 @@ internal static class CommandLineOptions
                                         contain dangling guid references.
 
               --shader-asm              Also export raw shader subprograms such as DXBC.
+
+              --dummy-dll <directory>   Optional flat folder of Il2CppDumper dummy DLLs
+                                        (top-level files only).
+                                        Used when the game's IL2CPP metadata cannot
+                                        be parsed; restores script classes and fields.
 
             Without <input> <output> the desktop UI opens in a native window.
 
@@ -96,6 +102,17 @@ internal static class CommandLineOptions
                 continue;
             }
 
+            if (arg.Equals(DummyDllOption, StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]))
+                {
+                    Fail($"{DummyDllOption} requires a directory");
+                    return [];
+                }
+                SetDummyDllDirectory(args[++i]);
+                continue;
+            }
+
                         if (arg.Equals(WebOption, StringComparison.OrdinalIgnoreCase))
                         {
                             AppState.OpenUiInBrowser = true;
@@ -139,6 +156,17 @@ internal static class CommandLineOptions
 
             // 支持 --only=Value 这种写法
             int eq = arg.IndexOf('=');
+            if (eq > 0 && arg[..eq].Equals(DummyDllOption, StringComparison.OrdinalIgnoreCase))
+            {
+                string value = arg[(eq + 1)..];
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    Fail($"{DummyDllOption} requires a directory");
+                    return [];
+                }
+                SetDummyDllDirectory(value);
+                continue;
+            }
             if (eq > 0 && arg[..eq].Equals(OnlyOption, StringComparison.OrdinalIgnoreCase))
             {
                 string value = arg[(eq + 1)..];
@@ -163,5 +191,21 @@ internal static class CommandLineOptions
         Console.Error.WriteLine();
         Console.Error.WriteLine(Usage);
         Environment.Exit(2);
+    }
+
+    private static void SetDummyDllDirectory(string value)
+    {
+        if (!Directory.Exists(value))
+        {
+            Fail($"{DummyDllOption} directory not found: {value}");
+            return;
+        }
+        if (!Directory.EnumerateFiles(value, "*.dll", SearchOption.TopDirectoryOnly).Any())
+        {
+            Fail($"{DummyDllOption} directory has no top-level DLL files: {value}");
+            return;
+        }
+        AppState.DummyAssemblyDirectory = Path.GetFullPath(value);
+        Console.WriteLine($"[DummyDll] using script assemblies from '{AppState.DummyAssemblyDirectory}'");
     }
 }

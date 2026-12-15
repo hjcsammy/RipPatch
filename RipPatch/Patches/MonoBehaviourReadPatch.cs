@@ -81,6 +81,14 @@ internal static class MonoBehaviourReadPatch
     public static (int Attempts, int Succeeded, int Failed) LenientStats =>
         (Volatile.Read(ref s_lenientAttempts), Volatile.Read(ref s_lenientSucceeded), Volatile.Read(ref s_lenientFailed));
 
+    public static void ResetLenientStats()
+    {
+        Interlocked.Exchange(ref s_lenientAttempts, 0);
+        Interlocked.Exchange(ref s_lenientSucceeded, 0);
+        Interlocked.Exchange(ref s_lenientFailed, 0);
+        Interlocked.Exchange(ref s_skippedFields, 0);
+    }
+
     /// <summary>把容错读取的统计写进日志（无论有没有失败都打印一行）。</summary>
     public static void ReportLenientStats()
     {

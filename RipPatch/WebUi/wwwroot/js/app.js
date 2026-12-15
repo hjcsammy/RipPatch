@@ -1877,6 +1877,8 @@ function renderDetail() {
     if (detail.className === 'GameObject' || isComponentClass(detail.className)) {
         tabs.push(['tree', 'detail.tab.tree']);
     }
+    // 反向引用：任何资源都可能被用到，始终显示
+    tabs.push(['referrers', 'detail.tab.referrers']);
 
     if (!tabs.some(([key]) => key === state.detailTab)) {
         state.detailTab = tabs[0][0];
@@ -1995,6 +1997,12 @@ function renderDetailBody(body, detail, tab) {
         return;
     }
 
+    // 反向引用：索引可能还在后台建立，先显示进度并轮询
+    if (tab === 'referrers') {
+        loadAssetReferrers(body, detail);
+        return;
+    }
+
     const loader = tab === 'text'
         ? api.text(detail.collectionPath, detail.pathId)
         : tab === 'json'
@@ -2009,6 +2017,112 @@ function renderDetailBody(body, detail, tab) {
     }).catch((error) => {
         body.innerHTML = `<div class="detail__placeholder">${escapeHtml(t('common.readFailed'))}: ${escapeHtml(error.message)}</div>`;
     });
+}
+
+const REFERRER_POLL_MS = 700;
+
+/**
+ * 拉取并渲染反向引用。
+ *
+ * <p>索引在导入后后台建立；首次打开这个标签时可能还没完成，所以像进度条
+ * 一样持续轮询。body 被替换（切标签/换资源）后 isConnected 为 false，轮询自然停止。</p>
+ */
+async function loadAssetReferrers(body, detail) {
+    if (!body.isConnected) {
+        return;
+    }
+    try {
+        const result = await api.referrers(detail.collectionPath, detail.pathId, 200);
+        if (!body.isConnected) {
+            return;
+        }
+        if (result.state !== 'ready') {
+            const message = result.state === 'failed'
+                ? `${t('referrers.failed')}: ${result.error ?? ''}`
+                : t('referrers.building', null, { indexed: result.indexed, total: result.totalAssets });
+            body.innerHTML = `<div class="detail__placeholder">${escapeHtml(message)}</div>`;
+            if (result.state === 'building' || result.state === 'idle') {
+                setTimeout(() => loadAssetReferrers(body, detail), REFERRER_POLL_MS);
+            }
+            return;
+        }
+        renderAssetReferrers(body, result);
+    } catch (error) {
+        if (body.isConnected) {
+            body.innerHTML = `<div class="detail__placeholder">${escapeHtml(t('common.readFailed'))}: ${escapeHtml(error.message)}</div>`;
+        }
+    }
+}
+
+function renderAssetReferrers(body, result) {
+    const host = document.createElement('div');
+    host.className = 'referrers';
+
+    const summary = document.createElement('p');
+    summary.className = 'fields__summary';
+    summary.textContent = t('referrers.summary', null, {
+        count: result.totalReferrers,
+        refs: result.totalReferences,
+    });
+    host.append(summary);
+
+    const note = document.createElement('p');
+    note.className = 'detail__placeholder';
+    note.textContent = t('referrers.note');
+    host.append(note);
+
+    if (!result.items?.length) {
+        const empty = document.createElement('div');
+        empty.className = 'detail__placeholder';
+        empty.textContent = t('referrers.empty');
+        host.append(empty);
+        body.replaceChildren(host);
+        return;
+    }
+
+    const list = document.createElement('ul');
+    list.className = 'referrers__list';
+    for (const item of result.items) {
+        const li = document.createElement('li');
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'referrers__item';
+
+        const name = document.createElement('strong');
+        name.textContent = item.name || `#${item.pathId}`;
+        const meta = document.createElement('span');
+        meta.className = 'referrers__meta';
+        meta.textContent = `${item.className} · ${item.collection} · ×${item.referenceCount}`;
+        const fields = Array.isArray(item.fields) ? item.fields : [];
+        if (fields.length > 0) {
+            const shown = fields.slice(0, 3).join(', ');
+            meta.textContent += ` · ${shown}${fields.length > 3 ? '…' : ''}`;
+        }
+        button.append(name, meta);
+        button.title = (fields.length > 0 ? `${fields.join(', ')}\n` : '')
+            + `${item.collectionPath} · ${item.pathId}`;
+        button.addEventListener('click', () => {
+            const row = {
+                pathId: item.pathId,
+                collectionPath: item.collectionPath,
+                name: item.name,
+                className: item.className,
+                collection: item.collection,
+            };
+            selectAsset(row);
+        });
+        li.append(button);
+        list.append(li);
+    }
+    host.append(list);
+
+    if (result.truncated) {
+        const truncated = document.createElement('p');
+        truncated.className = 'detail__placeholder';
+        truncated.textContent = t('referrers.truncated', null, { count: result.items.length });
+        host.append(truncated);
+    }
+    body.replaceChildren(host);
 }
 
 /**
@@ -3038,10 +3152,19 @@ async function chooseFile() {
     }
 }
 
+async function pickDummyDirectory() {
+    const paths = await pickPaths('folder', 'dialog.pickDummyAssemblies', 'D:\\DummyDll');
+    if (paths?.length && $('dummy-dir')) {
+        $('dummy-dir').value = paths[0];
+    }
+}
+
 async function startLoad(paths) {
     try {
+        const dummyDirectory = $('dummy-dir')?.value?.trim() || null;
+        writeStored('arp.dummyDir', dummyDirectory || '');
         setStatus(t('common.importing'));
-        await api.load(paths);
+        await api.load(paths, dummyDirectory);
         switchToBusy('import');
     } catch (error) {
         toast(error.message, 'error');
@@ -3112,6 +3235,10 @@ function updateImportProgress(operation) {
     if (facts) {
         facts.hidden = visible;
     }
+    const dummies = $('welcome-dummies');
+    if (dummies) {
+        dummies.hidden = visible;
+    }
     if (!visible) {
         return;
     }
@@ -3167,6 +3294,7 @@ async function pollOperation() {
                 if (operation.kind === 'export') {
                     setView('export');
                     renderExportResult(operation);
+                    loadExportSummary();
                 } else {
                     setView('browse');
                     loadAssets();
@@ -3175,6 +3303,9 @@ async function pollOperation() {
                 toast(operation.kind === 'export' ? t('export.failed') : t('import.failed'), 'error', 8000);
                 setStatus(t('common.failed'));
                 renderExportError(operation);
+                if (operation.kind === 'export') {
+                    loadExportSummary();
+                }
             }
             return;
         }
@@ -3228,6 +3359,115 @@ function renderExportError(operation) {
     $('progress-message').textContent = operation.error?.split('\n')[0] ?? t('export.failed');
 }
 
+/** 导出后拉取并渲染精简诊断；接口失败时只在摘要面板里显示错误。 */
+async function loadExportSummary() {
+    const panel = $('export-summary');
+    const stats = $('export-summary-stats');
+    const issues = $('export-summary-issues');
+    if (!panel) {
+        return;
+    }
+    panel.hidden = false;
+    stats.textContent = t('common.loading');
+    issues.replaceChildren();
+    try {
+        const summary = await api.exportSummary();
+        renderExportSummary(panel, stats, issues, summary);
+    } catch (error) {
+        stats.textContent = `${t('common.readFailed')}: ${error.message}`;
+    }
+}
+
+function renderExportSummary(panel, stats, issues, summary) {
+    panel.hidden = false;
+    const parts = healthStatsParts(summary.health, false);
+
+    if (summary.finishedAt) {
+        parts.push(t('export.summary.shader', '', {
+            full: summary.shader.fullDecompiled,
+            calls: summary.shader.calls,
+            glsl: summary.shader.glslFallback,
+            fallback: summary.shader.disassemblyFallback,
+            threw: summary.shader.threw,
+        }));
+        parts.push(t('export.summary.fallback', '', { count: summary.fallbackMaterials }));
+        parts.push(t('export.summary.scripts', '', {
+            withFields: summary.scriptStubsWithFields,
+            total: summary.scriptStubsTotal,
+        }));
+        const packages = summary.packagedDependencies || [];
+        if (summary.packagedDllsRemoved > 0 || summary.packagedDllsKept > 0 || packages.length > 0) {
+            const shown = packages.slice(0, 5).join(', ') + (packages.length > 5 ? ', …' : '');
+            parts.push(t('export.summary.packages', '', {
+                removed: summary.packagedDllsRemoved,
+                kept: summary.packagedDllsKept,
+                count: packages.length,
+                list: shown || '-',
+            }));
+        }
+        if (summary.dedupRemoved > 0) {
+            parts.push(t('export.summary.dedup', '', {
+                removed: summary.dedupRemoved,
+                groups: summary.dedupGroups,
+            }));
+        }
+        if (summary.failedFiles > 0) {
+            parts.push(t('export.summary.failedFiles', '', { count: summary.failedFiles }));
+        }
+    } else {
+        parts.push(t('export.summary.incomplete'));
+    }
+    stats.textContent = parts.join(' · ');
+
+    renderHealthIssues(issues, summary.health.issues);
+}
+
+function healthStatsParts(report, includeShaderStatus = true) {
+    const scanned = report.sampled
+        ? `${t('health.scanned', '', { count: report.totalAssets })} ${t('health.sampled')}`
+        : t('health.scanned', '', { count: report.totalAssets });
+    const parts = [
+        scanned,
+        t('health.scripts', '', {
+            resolved: report.scriptsResolved,
+            total: report.monoBehaviourCount,
+        }),
+        t('health.materials', '', {
+            total: report.materialCount,
+            missing: report.materialsMissingShader,
+        }),
+    ];
+    if (includeShaderStatus) {
+        parts.push(report.shaderChecked
+            ? t('health.shaders', '', {
+                degraded: report.shadersDegraded,
+                total: report.shaderCount,
+            })
+            : t('health.shadersNotChecked'));
+    }
+    parts.push(
+        t('health.prefabs', '', { count: report.prefabCount }),
+        t('health.broken', '', { count: report.brokenReferences }),
+    );
+    return parts;
+}
+
+function renderHealthIssues(container, issues) {
+    container.replaceChildren();
+    for (const issue of issues) {
+        const li = document.createElement('li');
+        li.className = `health__issue health__issue--${issue.severity}`;
+        const title = document.createElement('div');
+        title.className = 'health__issue-title';
+        title.textContent = issue.count > 0 ? `${issue.title}（${issue.count}）` : issue.title;
+        const detail = document.createElement('div');
+        detail.className = 'health__issue-detail';
+        detail.textContent = issue.detail;
+        li.append(title, detail);
+        container.append(li);
+    }
+}
+
 // ---------------------------------------------------------------- 导出视图
 
 async function pickOutputFolder() {
@@ -3257,47 +3497,31 @@ async function pickOutputFolder() {
  * 字段是否为空（元数据加密的典型表现）、GameObject 是否缺组件。
  * 结果直接展开在导出按钮下面，不需要去翻日志。
  */
-async function runHealthCheck() {
+async function runHealthCheck(includeShaders = false) {
     const panel = $('health-panel');
     const stats = $('health-stats');
     const issues = $('health-issues');
-    const button = $('btn-health');
+    const buttons = [$('btn-health'), $('btn-health-shaders')].filter(Boolean);
 
     panel.hidden = false;
     stats.replaceChildren();
     issues.replaceChildren();
-    button.disabled = true;
+    buttons.forEach((button) => {
+        button.disabled = true;
+    });
     stats.textContent = t('health.running');
 
     try {
-        const report = await api.health();
+        const report = await api.health(includeShaders);
 
-        // 概要：扫描量 + 脚本解析情况
-        const parts = [
-            t('health.scanned', '', { count: report.totalAssets }),
-            t('health.scripts', '', {
-                resolved: report.scriptsResolved,
-                total: report.monoBehaviourCount,
-            }),
-        ];
-        stats.textContent = parts.join(' · ');
-
-        for (const issue of report.issues) {
-            const li = document.createElement('li');
-            li.className = `health__issue health__issue--${issue.severity}`;
-            const title = document.createElement('div');
-            title.className = 'health__issue-title';
-            title.textContent = issue.count > 0 ? `${issue.title}（${issue.count}）` : issue.title;
-            const detail = document.createElement('div');
-            detail.className = 'health__issue-detail';
-            detail.textContent = issue.detail;
-            li.append(title, detail);
-            issues.append(li);
-        }
+        stats.textContent = healthStatsParts(report).join(' · ');
+        renderHealthIssues(issues, report.issues);
     } catch (error) {
         stats.textContent = `${t('common.readFailed')}: ${error.message}`;
     } finally {
-        button.disabled = false;
+        buttons.forEach((button) => {
+            button.disabled = false;
+        });
     }
 }
 
@@ -3420,6 +3644,9 @@ async function startExport() {
         $('progress-bar').value = 0;
         $('progress-percent').textContent = '0%';
         $('progress-message').textContent = t('export.preparing');
+        $('export-summary').hidden = true;
+        $('export-summary-stats').replaceChildren();
+        $('export-summary-issues').replaceChildren();
         switchToBusy('export');
     } catch (error) {
         toast(error.message, 'error', 7000);
@@ -4225,6 +4452,11 @@ function bind() {
     $('btn-load-folder').addEventListener('click', chooseFolder);
     $('btn-load-file').addEventListener('click', chooseFile);
     $('btn-load-from-empty').addEventListener('click', chooseFolder);
+    $('btn-pick-dummy')?.addEventListener('click', pickDummyDirectory);
+    const dummyInput = $('dummy-dir');
+    if (dummyInput) {
+        dummyInput.value = readStored('arp.dummyDir') || '';
+    }
     $('btn-refresh').addEventListener('click', async () => {
         await loadClasses();
         await loadAssets();
@@ -4419,7 +4651,8 @@ function bind() {
     // 导出页的预设卡和模式卡：跟随指针的柔光
     bindCardSpotlight('#view-export', '.preset-card, .mode-card');
     $('btn-export').addEventListener('click', startExport);
-    $('btn-health').addEventListener('click', runHealthCheck);
+    $('btn-health').addEventListener('click', () => runHealthCheck(false));
+    $('btn-health-shaders')?.addEventListener('click', () => runHealthCheck(true));
     $('btn-health-close').addEventListener('click', () => {
         $('health-panel').hidden = true;
     });

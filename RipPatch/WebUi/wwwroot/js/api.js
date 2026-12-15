@@ -59,8 +59,10 @@ export const api = {
     assetFields: (path, pathId) => request(`/api/assets/fields?path=${encodeURIComponent(path)}&pathId=${pathId}`),
     // 组件树：只有 GameObject / 组件类资源有树，其它返回 204
     assetTree: (path, pathId) => request(`/api/assets/tree?path=${encodeURIComponent(path)}&pathId=${pathId}`),
+    // 反向引用：索引建好前返回进度，前端轮询直到 state=ready
+    referrers: (path, pathId, limit) => request(`/api/assets/referrers?path=${encodeURIComponent(path)}&pathId=${pathId}&limit=${limit ?? 200}`),
     // 工程健康检查
-    health: () => request('/api/health'),
+    health: (includeShaders = false) => request('/api/health' + (includeShaders ? '?shaders=true' : '')),
     // 文本内容搜索（策划找「这个 ID 在哪些表里」）。q 为空时后端返回空结果。
     searchText: (q, className) => {
         const query = new URLSearchParams({ q: q ?? '' });
@@ -111,7 +113,8 @@ export const api = {
         pickFile: (title, multi) =>
             request(`/api/dialog/file?title=${encodeURIComponent(title ?? '')}${multi ? '&multi=true' : ''}`),
 
-    load: (paths) => request('/api/load', json({ paths })),
+    load: (paths, dummyAssemblyDirectory) =>
+        request('/api/load', json({ paths, dummyAssemblyDirectory: dummyAssemblyDirectory || null })),
     /**
      * 整包导出。
      * @param {string|null} only 类名筛选（逗号分隔、支持 *）；null 表示导出全部。
@@ -119,6 +122,7 @@ export const api = {
      */
     exportProject: (outputPath, createSubfolder, only, strict, rawContent) =>
         request('/api/export', json({ outputPath, createSubfolder, only: only || null, strict: strict ?? false, rawContent: rawContent ?? false })),
+    exportSummary: () => request('/api/export/summary'),
     reset: () => request('/api/reset', { method: 'POST' }),
 
     /**

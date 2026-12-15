@@ -5,6 +5,7 @@ using AssetRipper.GUI.Web;
 using AssetRipper.Import.Logging;
 using AssetRipper.IO.Files;
 using AssetRipper.Processing;
+using RipPatch;
 using System.Globalization;
 using System.Text.RegularExpressions;
 
@@ -55,6 +56,10 @@ internal sealed partial class OperationService : ILogger
 
 	/// <summary>启动导入。返回 false 表示已有任务在跑。</summary>
 	public bool StartLoad(string[] paths, out string? error)
+		=> StartLoad(paths, dummyAssemblyDirectory: null, out error);
+
+	/// <summary>启动导入；<paramref name="dummyAssemblyDirectory"/> 为可选的用户脚本程序集目录。</summary>
+	public bool StartLoad(string[] paths, string? dummyAssemblyDirectory, out string? error)
 	{
 		error = null;
 		if (paths.Length == 0)
@@ -70,13 +75,48 @@ internal sealed partial class OperationService : ILogger
 				return false;
 			}
 		}
+		if (!string.IsNullOrWhiteSpace(dummyAssemblyDirectory))
+		{
+			try
+			{
+				dummyAssemblyDirectory = Path.GetFullPath(dummyAssemblyDirectory);
+			}
+			catch (Exception)
+			{
+				error = $"脚本程序集目录无效：{dummyAssemblyDirectory}";
+				return false;
+			}
+			if (!Directory.Exists(dummyAssemblyDirectory))
+			{
+				error = $"脚本程序集目录不存在：{dummyAssemblyDirectory}";
+				return false;
+			}
+			if (!Directory.EnumerateFiles(dummyAssemblyDirectory, "*.dll", SearchOption.TopDirectoryOnly).Any())
+			{
+				error = $"脚本程序集目录顶层没有 DLL 文件：{dummyAssemblyDirectory}";
+				return false;
+			}
+		}
+		else
+		{
+			dummyAssemblyDirectory = null;
+		}
 
 		return Start("load", "正在导入", () =>
 		{
-			GameFileLoader.Headless = false;
-			GameFileLoader.LoadAndProcess(paths);
-			AssetCatalog.Invalidate();
-			return null;
+			string? previousDummyDirectory = AppState.DummyAssemblyDirectory;
+			AppState.DummyAssemblyDirectory = dummyAssemblyDirectory;
+			try
+			{
+				GameFileLoader.Headless = false;
+				GameFileLoader.LoadAndProcess(paths);
+				AssetCatalog.Invalidate();
+				return null;
+			}
+			finally
+			{
+				AppState.DummyAssemblyDirectory = previousDummyDirectory;
+			}
 		});
 	}
 
@@ -154,6 +194,10 @@ internal sealed partial class OperationService : ILogger
 
 		return Start("export", title, () =>
 		{
+			// 原始资源导出不会经过 ExportHandler.Export；先在这里重置一次，
+			// 保证导出摘要不会残留上一次工程导出的数字。
+			ExportDiagnostics.Begin(target);
+
 			// 过滤器只在这次导出期间有效，导完（无论成败）都要还原，
 			// 否则会影响下一次不带筛选的导出。
 			AppState.AssetFilter? previousFilter = AppState.CommandLineFilter;
@@ -166,6 +210,7 @@ internal sealed partial class OperationService : ILogger
 				if (rawContent)
 				{
 					ExportRawContent(target, includeScripts: false);
+					ExportDiagnostics.Finish(target);
 				}
 				else
 				{

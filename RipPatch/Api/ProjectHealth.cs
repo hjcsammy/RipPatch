@@ -4,9 +4,14 @@ using System.Linq;
 using AssetRipper.Assets;
 using AssetRipper.Import.Structure.Assembly;
 using AssetRipper.Import.Structure.Assembly.Serializable;
+using AssetRipper.IO.Files;
+using AssetRipper.Processing.Prefabs;
 using AssetRipper.SourceGenerated.Classes.ClassID_1;
+using AssetRipper.SourceGenerated.Classes.ClassID_21;
 using AssetRipper.SourceGenerated.Classes.ClassID_114;
+using AssetRipper.SourceGenerated.Classes.ClassID_48;
 using AssetRipper.SourceGenerated.Extensions;
+using RipPatch.Shader.AssetRipper.Export.Modules.Shaders.Exporters;
 
 namespace RipPatch.Api;
 
@@ -29,16 +34,68 @@ internal static class ProjectHealth
 	/// <summary>扫描上限。几万个资源逐个反射很慢，抽样足够反映整体状况。</summary>
 	private const int MaxScan = 20000;
 
-	public static HealthReportDto Check()
+	private static readonly object CacheLock = new();
+	private static int _cacheVersion = -1;
+	private static HealthReportDto? _cacheQuick;
+	private static HealthReportDto? _cacheFull;
+
+	/// <param name="includeShaderQuality">
+	/// 是否调用 ShaderRipper 反编译材质用到的 Shader。这个过程在大工程上较慢，
+	/// 所以默认只做脚本/结构/缺 Shader/断引用的快速检查。
+	/// </param>
+	public static HealthReportDto Check(bool includeShaderQuality = false)
+	{
+		int version = AssetCatalog.Version;
+		lock (CacheLock)
+		{
+			if (_cacheVersion == version)
+			{
+				if (_cacheFull is not null)
+				{
+					return _cacheFull;
+				}
+				if (!includeShaderQuality && _cacheQuick is not null)
+				{
+					return _cacheQuick;
+				}
+			}
+		}
+
+		HealthReportDto report = Compute(includeShaderQuality);
+		lock (CacheLock)
+		{
+			if (_cacheVersion != version)
+			{
+				_cacheVersion = version;
+				_cacheQuick = null;
+				_cacheFull = null;
+			}
+			if (includeShaderQuality)
+			{
+				_cacheFull = report;
+			}
+			else
+			{
+				_cacheQuick = report;
+			}
+		}
+		return report;
+	}
+
+	private static HealthReportDto Compute(bool includeShaderQuality)
 	{
 		List<IUnityObjectBase> assets;
+		List<IUnityObjectBase> allAssets;
+		bool sampled;
 		try
 		{
-			assets = AssetProbe.EnumerateAssets().Take(MaxScan).ToList();
+			allAssets = AssetProbe.EnumerateAssets().ToList();
+			sampled = allAssets.Count > MaxScan;
+			assets = sampled ? allAssets.Take(MaxScan).ToList() : allAssets;
 		}
 		catch (Exception ex)
 		{
-			return new HealthReportDto(0, 0, 0, 0, 0, 0, new[]
+			return new HealthReportDto(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false, new[]
 			{
 				new HealthIssueDto("error", "无法读取资源", ex.Message, 0),
 			});
@@ -49,6 +106,47 @@ internal static class ProjectHealth
 		int monoEmptyFields = 0;
 		int prefabCount = 0;
 		int goWithoutComponents = 0;
+		int brokenReferences = 0;
+		int materialCount = 0;
+		int materialsMissingShader = 0;
+		int materialsDegradedShader = 0;
+		int shaderCount = 0;
+		HashSet<IShader> referencedShaders = new(ReferenceEqualityComparer.Instance);
+		Dictionary<IShader, bool> shaderQuality = new(ReferenceEqualityComparer.Instance);
+		HashSet<IShader> degradedShaders = new(ReferenceEqualityComparer.Instance);
+
+		bool IsFullyDecompiled(IShader shader)
+		{
+			if (shaderQuality.TryGetValue(shader, out bool cached))
+			{
+				return cached;
+			}
+			bool full = false;
+			try
+			{
+				// 引擎内置 Shader（Default Resources / unity_builtin_extra）不需要也不可能
+				// 按游戏资源反编译；它们本来就能被 Unity 识别。
+				if (SpecialFileNames.IsDefaultResourceOrBuiltinExtra(shader.Collection.Name))
+				{
+					full = true;
+				}
+				else
+				{
+					full = ShaderRipperExporter.TryDecompileForHealth(shader, out bool fullDecompile)
+						&& fullDecompile;
+				}
+			}
+			catch
+			{
+				// 单个 Shader 反编译失败时按降级处理，不让健康检查中断。
+			}
+			shaderQuality[shader] = full;
+			if (!full)
+			{
+				degradedShaders.Add(shader);
+			}
+			return full;
+		}
 
 		foreach (IUnityObjectBase asset in assets)
 		{
@@ -58,28 +156,58 @@ internal static class ProjectHealth
 				{
 					monoCount++;
 					SerializableStructure? structure = mono.LoadStructure();
-					if (structure is null)
+					if (structure is not null)
 					{
-						// 脚本类解析失败：Unity 里会显示成 Missing (Mono Script)
-						continue;
+						monoResolved++;
+						if (structure.Fields is null or { Length: 0 })
+						{
+							monoEmptyFields++;
+						}
 					}
-					monoResolved++;
-					if (structure.Fields is null or { Length: 0 })
-					{
-						monoEmptyFields++;
-					}
+					// structure 为 null 时脚本类解析失败：Unity 里会显示成 Missing (Mono Script)
 				}
 				else if (asset is IGameObject gameObject)
 				{
-					if (asset.ClassName.Contains("Prefab"))
-					{
-						prefabCount++;
-					}
 					// 一个正常的 GameObject 至少有 Transform
 					if (!gameObject.GetComponentAccessList().Any())
 					{
 						goWithoutComponents++;
 					}
+				}
+				else if (asset is PrefabHierarchyObject)
+				{
+					prefabCount++;
+				}
+
+				if (asset is IMaterial material)
+				{
+					materialCount++;
+					IShader? shader = null;
+					try
+					{
+						shader = material.Shader_C21P;
+					}
+					catch
+					{
+						// 坏掉的材质按缺少 Shader 处理。
+					}
+					if (shader is null)
+					{
+						materialsMissingShader++;
+					}
+					else
+					{
+						referencedShaders.Add(shader);
+						if (includeShaderQuality && !IsFullyDecompiled(shader))
+						{
+							materialsDegradedShader++;
+						}
+					}
+				}
+
+				if (asset is IGameObject or IMonoBehaviour or IMaterial)
+				{
+					brokenReferences += PPtrCollector.CountUnresolvedReferences(asset);
 				}
 			}
 			catch
@@ -89,6 +217,12 @@ internal static class ProjectHealth
 		}
 
 		int monoMissing = monoCount - monoResolved;
+		shaderCount = referencedShaders.Count;
+		if (sampled)
+		{
+			// Prefab 根是轻量的合成资源，计数不受脚本/字段抽样影响，单独从全量列表统计。
+			prefabCount = allAssets.Count(a => a is PrefabHierarchyObject);
+		}
 		List<HealthIssueDto> issues = new();
 
 		// 判定规则要保守：只有确实异常才报，避免「什么都报 red」让用户脱敏。
@@ -123,6 +257,33 @@ internal static class ProjectHealth
 				goWithoutComponents));
 		}
 
+		if (materialCount > 0 && materialsMissingShader > 0)
+		{
+			issues.Add(new HealthIssueDto(
+				"error",
+				"材质缺少 Shader",
+				$"{materialsMissingShader}/{materialCount} 个材质找不到可解析的 Shader，导出后这些材质无法正常渲染。",
+				materialsMissingShader));
+		}
+
+		if (includeShaderQuality && materialsDegradedShader > 0)
+		{
+			issues.Add(new HealthIssueDto(
+				"warning",
+				"Shader 反编译失败或降级",
+				$"{materialsDegradedShader}/{materialCount} 个材质使用的 Shader 没能完整反编译（{degradedShaders.Count} 个 Shader）。导出时这些材质会生成回退材质，原材质与 Shader 仍保留。",
+				materialsDegradedShader));
+		}
+
+		if (brokenReferences > 0)
+		{
+			issues.Add(new HealthIssueDto(
+				"warning",
+				"存在无法解析的引用",
+				$"扫描范围内共有 {brokenReferences} 个非空 PPtr 指向不存在的资源，这些引用在导出后可能变成 Missing。",
+				brokenReferences));
+		}
+
 		if (issues.Count == 0)
 		{
 			issues.Add(new HealthIssueDto(
@@ -139,6 +300,14 @@ internal static class ProjectHealth
 			monoMissing,
 			prefabCount,
 			goWithoutComponents,
+			brokenReferences,
+			materialCount,
+			materialsMissingShader,
+			materialsDegradedShader,
+			shaderCount,
+			includeShaderQuality ? degradedShaders.Count : 0,
+			sampled,
+			includeShaderQuality,
 			issues);
 	}
 }

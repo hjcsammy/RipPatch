@@ -7,6 +7,7 @@ using AssetRipper.Import.Logging;
 using AssetRipper.Processing;
 using AssetRipper.SourceGenerated.Classes.ClassID_189;
 using AssetRipper.SourceGenerated.Extensions;
+using RipPatch;
 using RipPatch.WebUi;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
@@ -56,6 +57,9 @@ internal static class ApiEndpoints
 
 		// ---- 组件树（还原 Prefab / 场景层级）----
 		api.MapGet("/assets/tree", GetAssetTree);
+
+		// ---- 反向引用：这个资源被谁用了 ----
+		api.MapGet("/assets/referrers", GetAssetReferrers);
 
 		// ---- 文本内容搜索（策划找「这个 ID 在哪些表里」）----
 		api.MapGet("/search/text", GetTextSearch);
@@ -109,6 +113,7 @@ internal static class ApiEndpoints
 		// ---- 导入 / 导出 ----
 		api.MapPost("/load", StartLoad);
 		api.MapPost("/export", StartExport);
+		api.MapGet("/export/summary", GetExportSummary);
 		api.MapPost("/reset", () =>
 		{
 			GameFileLoader.Reset();
@@ -330,9 +335,12 @@ internal static class ApiEndpoints
 	}
 
 	/// <summary>工程健康检查：脚本能否解析、字段是否为空、层级是否完整。</summary>
-	private static IResult GetHealth()
+	private static IResult GetHealth(HttpRequest request)
 	{
-		return Results.Json(ProjectHealth.Check());
+		string? shaders = request.Query["shaders"];
+		bool includeShaderQuality = string.Equals(shaders, "true", StringComparison.OrdinalIgnoreCase)
+			|| shaders == "1";
+		return Results.Json(ProjectHealth.Check(includeShaderQuality));
 	}
 
 	/// <summary>
@@ -363,6 +371,17 @@ internal static class ApiEndpoints
 		}
 		ComponentTreeDto? tree = ComponentTreeBuilder.Build(asset);
 		return tree is null ? Results.NoContent() : Results.Json(tree);
+	}
+
+	/// <summary>查询有哪些资源直接引用了这个资源；索引未建好时返回进度。</summary>
+	private static IResult GetAssetReferrers(HttpRequest request)
+	{
+		if (!TryGetAsset(request, out IUnityObjectBase? asset))
+		{
+			return Results.NotFound(new { error = "找不到资源。" });
+		}
+		int limit = Math.Clamp(ParseInt(request.Query["limit"], 200), 1, 1000);
+		return Results.Json(ReferenceIndex.GetReferrers(asset, limit));
 	}
 
 	/// <summary>
@@ -722,7 +741,10 @@ internal static class ApiEndpoints
 		{
 			return Results.Conflict(new { error = "已有任务在运行。" });
 		}
-		if (!OperationService.Instance.StartLoad(body.Paths ?? [], out string? error))
+		if (!OperationService.Instance.StartLoad(
+				body.Paths ?? [],
+				body.DummyAssemblyDirectory,
+				out string? error))
 		{
 			return Results.BadRequest(new { error });
 		}
@@ -746,6 +768,48 @@ internal static class ApiEndpoints
 			return Results.BadRequest(new { error });
 		}
 		return Results.Json(OperationService.Instance.Current);
+	}
+
+	/// <summary>
+	/// 导出后的精简诊断。健康检查在请求时计算，这样摘要始终反映当前加载的资源；
+	/// 它只扫描一次并在界面上与导出统计一起展示，不生成额外报告文件。
+	/// </summary>
+	private static IResult GetExportSummary()
+	{
+		OperationDto? operation = OperationService.Instance.Current;
+		if (operation is null || operation.Kind != "export")
+		{
+			return Results.NotFound(new { error = "还没有导出记录。" });
+		}
+
+		ExportDiagnosticsSnapshot snapshot = ExportDiagnostics.Last;
+		HealthReportDto health = ProjectHealth.Check();
+		StatsDto stats = AssetCatalog.GetStats();
+		ExportSummaryDto summary = new(
+			operation.State,
+			operation.OutputPath,
+			operation.Error,
+			snapshot.FinishedAt,
+			new ShaderExportSummaryDto(
+				snapshot.Shader.Calls,
+				snapshot.Shader.FullDecompiled,
+				snapshot.Shader.GlslFallback,
+				snapshot.Shader.DisassemblyFallback,
+				snapshot.Shader.NullModel,
+				snapshot.Shader.Threw),
+			snapshot.FallbackMaterials,
+			snapshot.ScriptStubsTotal,
+			snapshot.ScriptStubsWithFields,
+			snapshot.PackagedDllsRemoved,
+			snapshot.PackagedDllsKept,
+			snapshot.PackagedDependencies,
+			new LenientReadSummaryDto(snapshot.MonoAttempts, snapshot.MonoSucceeded, snapshot.MonoFailed),
+			new LenientReadSummaryDto(snapshot.TypeTreeAttempts, snapshot.TypeTreeRecovered, snapshot.TypeTreeFailed),
+			snapshot.DedupGroups,
+			snapshot.DedupRemoved,
+			stats.FailedFiles,
+			health);
+		return Results.Json(summary);
 	}
 
 	private static IResult GetLog(HttpRequest request)
@@ -789,5 +853,3 @@ internal static class ApiEndpoints
 
 	#endregion
 }
-
-
