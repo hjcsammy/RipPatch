@@ -92,7 +92,7 @@ function getMotionMode() {
 /**
  * 这一刻到底要不要动。
  *
- * CSS 那边有同一套判断（app.css 末尾的「动效总开关」），
+ * CSS 那边有同一套判断（studio.css 里的「动效总开关」），
  * 但 JS 自己触发的那几处（fadeIn）不经过样式表，得在这里再问一次。
  */
 function motionAllowed() {
@@ -112,7 +112,7 @@ function setMotionMode(mode) {
     writeStored('arp.motion', next);
 }
 
-/** 表格密度：'compact' / 'standard' / 'comfortable'。作用见 app.css 的 data-density。 */
+/** 表格密度：'compact' / 'standard' / 'comfortable'。作用见 studio.css 的 data-density。 */
 function getDensity() {
     const mode = document.documentElement.dataset.density;
     return mode === 'compact' || mode === 'comfortable' ? mode : 'standard';
@@ -122,6 +122,18 @@ function setDensity(mode) {
     const next = mode === 'compact' || mode === 'comfortable' ? mode : 'standard';
     document.documentElement.dataset.density = next;
     writeStored('arp.density', next);
+}
+
+/** 界面字号：standard / large / xlarge。作用见 studio.css 的 data-font-size。 */
+function getFontSize() {
+    const mode = document.documentElement.dataset.fontSize;
+    return mode === 'large' || mode === 'xlarge' ? mode : 'standard';
+}
+
+function setFontSize(mode) {
+    const next = mode === 'large' || mode === 'xlarge' ? mode : 'standard';
+    document.documentElement.dataset.fontSize = next;
+    writeStored('arp.fontSize', next);
 }
 
 /**
@@ -539,7 +551,7 @@ async function refreshStats() {
 function renderWelcomeFacts() {
     const host = $('welcome-facts');
     const stats = state.stats;
-    if (!stats) {
+    if (!stats || (!stats.assets && !stats.failedFiles)) {
         host.replaceChildren();
         return;
     }
@@ -1559,102 +1571,6 @@ function bindGridKeyboard() {
         cells[next].focus();
         cells[next].scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
-}
-
-/**
- * 网格卡片的 3D 倾斜：指针在卡片里移动，卡片朝着指针那一侧压下去。
- *
- * <p>只改两个 CSS 变量（--tilt-x / --tilt-y），旋转写在 CSS 的 :hover 里，
- * 不悬停时保持 transform: none —— 一屏几百张卡片，每张都挂个 3D 变换会各自
- * 合成一层，纯属白花显存。</p>
- *
- * <p>触摸和笔不参与：它们没有"悬停"概念，倾斜只会跟着拖拽乱抖。</p>
- */
-function bindCardTilt() {
-    const grid = $('asset-grid');
-    if (!grid) {
-        return;
-    }
-
-    // 最大角度：再大就不像"一张卡片被压了一下"，像纸片在飘
-    const max = 11;
-    let current = null;
-
-    const reset = () => {
-        if (!current) {
-            return;
-        }
-        current.style.removeProperty('--tilt-x');
-        current.style.removeProperty('--tilt-y');
-        current = null;
-    };
-
-    grid.addEventListener('pointermove', (event) => {
-        if (event.pointerType !== 'mouse' || !motionAllowed()) {
-            reset();
-            return;
-        }
-        const cell = event.target.closest?.('.asset-cell');
-        if (!cell) {
-            reset();
-            return;
-        }
-        if (cell !== current) {
-            reset();
-            current = cell;
-        }
-
-        const rect = cell.getBoundingClientRect();
-        // -1（左/上）..1（右/下）
-        const px = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
-        const py = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
-        // 指针那一侧"压下去"：右边压下去是 rotateY 正方向，下边压下去是 rotateX 负方向
-        cell.style.setProperty('--tilt-y', `${(px * max).toFixed(2)}deg`);
-        cell.style.setProperty('--tilt-x', `${(-py * max).toFixed(2)}deg`);
-    });
-
-    grid.addEventListener('pointerleave', reset);
-}
-
-/**
- * 卡片上的跟随高光：指针在卡片里移动，一团柔光跟着走。
- *
- * <p>导出页的预设卡 / 模式卡比缩略图大得多，几块一起做 3D 旋转会晃眼睛，
- * 所以那里只给光斑、不旋转。同样只写两个 CSS 变量，不碰布局。</p>
- */
-function bindCardSpotlight(rootSelector, cardSelector) {
-    const root = document.querySelector(rootSelector);
-    if (!root) {
-        return;
-    }
-
-    let current = null;
-    const clear = () => {
-        if (!current) {
-            return;
-        }
-        current.style.removeProperty('--spot-x');
-        current.style.removeProperty('--spot-y');
-        current = null;
-    };
-
-    root.addEventListener('pointermove', (event) => {
-        if (event.pointerType !== 'mouse' || !motionAllowed()) {
-            clear();
-            return;
-        }
-        const card = event.target.closest?.(cardSelector);
-        if (!card) {
-            clear();
-            return;
-        }
-        current = card;
-        const rect = card.getBoundingClientRect();
-        card.style.setProperty('--spot-x', `${(((event.clientX - rect.left) / rect.width) * 100).toFixed(1)}%`);
-        card.style.setProperty('--spot-y', `${(((event.clientY - rect.top) / rect.height) * 100).toFixed(1)}%`);
-    });
-
-    root.addEventListener('pointerleave', clear);
 }
 
 function setViewMode(mode) {
@@ -2993,7 +2909,7 @@ function askPath(title, value, placeholder) {
                 <p class="dialog__error" hidden></p>
                 <div class="dialog__actions">
                     <fluent-button class="dialog__cancel" appearance="subtle"></fluent-button>
-                    <fluent-button class="dialog__ok" appearance="accent"></fluent-button>
+        <fluent-button class="dialog__ok" appearance="primary"></fluent-button>
                 </div>
             </div>`;
         overlay.querySelector('.dialog__title').textContent = title;
@@ -3574,7 +3490,7 @@ function bindExportMode() {
 /**
  * 目录没填时把错误指到输入框上：抖动 + 描边变红 + 框下一行红字。
  *
- * <p>红色走的是覆盖 fluent-text-input 的描边 token（见 app.css 的 .field.is-invalid），
+ * <p>红色走的是覆盖 fluent-text-input 的描边 token（见 studio.css 的 .field.is-invalid），
  * 不是往外面再糊一圈 outline —— 组件把边框画在自己的 shadow DOM 里，
  * 外圈 outline 的圆角和内圈边框对不齐，看着像两个框。</p>
  */
@@ -3724,7 +3640,7 @@ function renderSettings(settings) {
 }
 
 /**
- * 外观设置：动画强度 + 表格密度。
+ * 外观设置：动画强度 + 表格密度 + 界面字号。
  *
  * <p>刻意不进后端设置：这两项和主题一样只是这台机器上的显示偏好，
  * 存在 localStorage，只改 &lt;html data-motion / data-density&gt;，CSS 那边立刻生效，
@@ -3759,6 +3675,18 @@ function buildAppearanceSetting() {
             { value: 'compact', labelKey: 'density.compact' },
             { value: 'standard', labelKey: 'density.standard' },
             { value: 'comfortable', labelKey: 'density.comfortable' },
+        ],
+    }));
+
+    section.append(buildChoiceRow({
+        labelKey: 'appearance.fontSize',
+        hintKey: 'fontSize.hint',
+        current: getFontSize,
+        onPick: setFontSize,
+        options: [
+            { value: 'standard', labelKey: 'fontSize.standard' },
+            { value: 'large', labelKey: 'fontSize.large' },
+            { value: 'xlarge', labelKey: 'fontSize.xlarge' },
         ],
     }));
 
@@ -4264,9 +4192,9 @@ function resetColumnWidths() {
  * 选择记在 localStorage 里，和列表/网格切换一样是"习惯"。</p>
  */
 const GRID_SIZES = [
-    { id: 's', px: 84, label: 'browse.gridSize.s' },
-    { id: 'm', px: 112, label: 'browse.gridSize.m' },
-    { id: 'l', px: 160, label: 'browse.gridSize.l' },
+    { id: 's', px: 104, label: 'browse.gridSize.s' },
+    { id: 'm', px: 144, label: 'browse.gridSize.m' },
+    { id: 'l', px: 200, label: 'browse.gridSize.l' },
 ];
 
 function getGridSize() {
@@ -4647,9 +4575,6 @@ function bind() {
     $('btn-pick-output').addEventListener('click', pickOutputFolder);
     bindExportMode();
     bindGridKeyboard();
-    bindCardTilt();
-    // 导出页的预设卡和模式卡：跟随指针的柔光
-    bindCardSpotlight('#view-export', '.preset-card, .mode-card');
     $('btn-export').addEventListener('click', startExport);
     $('btn-health').addEventListener('click', () => runHealthCheck(false));
     $('btn-health-shaders')?.addEventListener('click', () => runHealthCheck(true));
@@ -4697,24 +4622,12 @@ let knownUpdate = null;
 
 /** 关于弹窗里的图标。和标题栏同源，但渐变 id 必须换 ——
     SVG 的 id 是全文档唯一的，两处用同一个 id 会互相抢定义。 */
-const ABOUT_LOGO = `<svg viewBox="0 0 128 128" width="46" height="46" aria-hidden="true">
-    <defs>
-        <linearGradient id="about-accent" x1="0.1" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="#6ad6ff"/><stop offset="1" stop-color="#0078d4"/>
-        </linearGradient>
-        <linearGradient id="about-patch" x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0" stop-color="#9fe9ff"/><stop offset="1" stop-color="#3aa8e0"/>
-        </linearGradient>
-    </defs>
-    <path d="M14 42 L62 18 L62 90 L14 114 Z" fill="url(#about-accent)"/>
-    <path d="M14 42 L62 18 L114 42 L66 70 Z" fill="#8fdcff" opacity="0.34"/>
-    <path d="M66 18 L114 42 L114 88 L66 64" fill="none" stroke="#4cc2ff"
-          stroke-opacity="0.7" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
-    <g transform="rotate(-14 96 40)">
-        <rect x="68" y="14" width="52" height="42" rx="9" fill="url(#about-patch)"/>
-        <path d="M80 28 h28 M80 42 h28" stroke="#0b2130" stroke-opacity="0.5"
-              stroke-width="6" stroke-linecap="round"/>
-    </g>
+const ABOUT_LOGO = `<svg viewBox="0 0 32 32" width="46" height="46" aria-hidden="true">
+    <path d="M16 3.5 27.5 10v12L16 28.5 4.5 22V10z" fill="currentColor" fill-opacity=".14"
+          stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M4.5 10 16 16.5 27.5 10M16 16.5v12" stroke="currentColor"
+          stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M20.5 6.5 25.5 4.5v4.5L20.5 11z" fill="currentColor"/>
 </svg>`;
 
 function isAboutOpen() {
@@ -4807,7 +4720,7 @@ async function openAboutDialog() {
             </div>
             <div class="dialog__actions">
                 <fluent-button appearance="subtle" id="about-copy"></fluent-button>
-                <fluent-button appearance="accent" id="about-ok"></fluent-button>
+        <fluent-button appearance="primary" id="about-ok"></fluent-button>
             </div>
         </div>`;
 

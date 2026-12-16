@@ -2,7 +2,7 @@
 //
 // 为什么单独一个模块：主题要在第一帧就生效（否则会「先白后黑」闪一下），
 // 所以 index.html 里用内联脚本先写 data-theme，这里再接管后续切换。
-// 颜色的真实来源是 css/app.css 里 `:root[data-theme=...]` 定义的 Fluent token。
+// 颜色的真实来源是 css/studio.css 里 `:root[data-theme=...]` 定义的 Fluent token。
 //
 // 用户选择存 localStorage；"system" 模式下监听系统配色变化并实时跟随。
 

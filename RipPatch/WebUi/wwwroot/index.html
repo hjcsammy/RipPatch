@@ -44,10 +44,19 @@
                 }
             } catch (e) { /* 同上 */ }
             document.documentElement.dataset.density = density;
+
+            // 界面字号也要在首屏生效，否则会先闪一下标准字号。
+            var fontSize = 'standard';
+            try {
+                var savedFontSize = localStorage.getItem('arp.fontSize');
+                if (savedFontSize === 'standard' || savedFontSize === 'large' || savedFontSize === 'xlarge') {
+                    fontSize = savedFontSize;
+                }
+            } catch (e) { /* 同上 */ }
+            document.documentElement.dataset.fontSize = fontSize;
         })();
     </script>
-    <link rel="stylesheet" href="css/app.css" />
-    <link rel="stylesheet" href="css/views.css" />
+    <link rel="stylesheet" href="css/studio.css" />
 </head>
 <body>
     <div class="app" id="app" data-view="welcome">
@@ -55,172 +64,181 @@
         <header class="titlebar">
             <div class="titlebar__brand">
                 <div class="logo" aria-hidden="true">
-                    <!-- 和 Assets/icon.svg 同源：打开的盒子 + 补丁片 -->
-                    <svg viewBox="0 0 128 128" width="18" height="18">
-                        <defs>
-                            <linearGradient id="logo-accent" x1="0.1" y1="0" x2="1" y2="1">
-                                <stop offset="0" stop-color="#6ad6ff"/><stop offset="1" stop-color="#0078d4"/>
-                            </linearGradient>
-                            <linearGradient id="logo-patch" x1="0" y1="0" x2="1" y2="1">
-                                <stop offset="0" stop-color="#9fe9ff"/><stop offset="1" stop-color="#3aa8e0"/>
-                            </linearGradient>
-                        </defs>
-                        <path d="M14 42 L62 18 L62 90 L14 114 Z" fill="url(#logo-accent)"/>
-                        <path d="M14 42 L62 18 L114 42 L66 70 Z" fill="#8fdcff" opacity="0.34"/>
-                        <path d="M66 18 L114 42 L114 88 L66 64" fill="none" stroke="#4cc2ff"
-                              stroke-opacity="0.7" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
-                        <g transform="rotate(-14 96 40)">
-                            <rect x="68" y="14" width="52" height="42" rx="9" fill="url(#logo-patch)"/>
-                            <path d="M80 28 h28 M80 42 h28" stroke="#0b2130" stroke-opacity="0.5"
-                                  stroke-width="6" stroke-linecap="round"/>
-                        </g>
+                    <svg viewBox="0 0 32 32" width="20" height="20" fill="none">
+                        <path d="M16 3.5 27.5 10v12L16 28.5 4.5 22V10z" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                        <path d="M4.5 10 16 16.5 27.5 10M16 16.5v12" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+                        <path d="M20.5 6.5 25.5 4.5v4.5L20.5 11z" fill="currentColor"/>
                     </svg>
                 </div>
-                <span class="titlebar__name">RipPatch</span>
+                <div class="titlebar__brandtext">
+                    <span class="titlebar__name">RipPatch</span>
+                    <span class="titlebar__tag" data-i18n="app.workbench"></span>
+                </div>
                 <span class="titlebar__env" id="env-badge" hidden></span>
             </div>
-            <!-- 这个组件没有 visible 属性（以前写 visible="false" 是无效的，
-                 进度条一直画着一条空槽）。显隐直接用 hidden，全局的
-                 [hidden] { display: none !important } 会接管。 -->
-            <fluent-progress-bar class="titlebar__progress" id="global-progress" value="0" hidden></fluent-progress-bar>
+            <nav class="rail" aria-label="Primary">
+                <button class="rail__item is-active" data-nav="welcome" type="button">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span data-i18n="nav.import"></span>
+                </button>
+                <button class="rail__item" data-nav="browse" type="button">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" />
+                        <rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" />
+                    </svg>
+                    <span data-i18n="nav.browse"></span>
+                </button>
+                <button class="rail__item" data-nav="tree" type="button">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path d="M4 6h6M4 12h9M4 18h13" stroke-linecap="round" />
+                    </svg>
+                    <span data-i18n="nav.tree"></span>
+                </button>
+                <button class="rail__item" data-nav="export" type="button">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path d="M12 15V3m0 0L8 7m4-4 4 4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span data-i18n="nav.export"></span>
+                </button>
+                <button class="rail__item" data-nav="settings" type="button">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <circle cx="12" cy="12" r="3.2" />
+                        <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.5-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.6a2 2 0 1 1 4 0A1.7 1.7 0 0 0 16.9 6l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 21 11a2 2 0 1 1 0 4z" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span data-i18n="nav.settings"></span>
+                </button>
+                <button class="rail__item" data-nav="log" type="button">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path d="M5 7h14M5 12h14M5 17h9" stroke-linecap="round" />
+                    </svg>
+                    <span data-i18n="nav.log"></span>
+                </button>
+            </nav>
             <div class="titlebar__spacer"></div>
+            <div class="titlebar__status" id="status-line"></div>
             <button class="icon-btn" id="btn-theme" type="button" data-i18n-title="theme.switch">
                 <svg class="icon-btn__sun" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 11a3 3 0 100-6 3 3 0 000 6zm0-9a.75.75 0 01.75.75v1a.75.75 0 01-1.5 0v-1A.75.75 0 018 2zm0 10a.75.75 0 01.75.75v1a.75.75 0 01-1.5 0v-1A.75.75 0 018 12zM2 8a.75.75 0 01.75-.75h1a.75.75 0 010 1.5h-1A.75.75 0 012 8zm10 0a.75.75 0 01.75-.75h1a.75.75 0 010 1.5h-1A.75.75 0 0112 8zM3.76 3.76a.75.75 0 011.06 0l.7.7a.75.75 0 11-1.06 1.06l-.7-.7a.75.75 0 010-1.06zm7.48 7.48a.75.75 0 011.06 0l.7.7a.75.75 0 11-1.06 1.06l-.7-.7a.75.75 0 010-1.06zm1.76-7.48a.75.75 0 010 1.06l-.7.7a.75.75 0 11-1.06-1.06l.7-.7a.75.75 0 011.06 0zM5.52 11.24a.75.75 0 010 1.06l-.7.7a.75.75 0 11-1.06-1.06l.7-.7a.75.75 0 011.06 0z"/></svg>
                 <svg class="icon-btn__moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.8A6 6 0 016.2 2.5a6 6 0 106.9 6.9.6.6 0 00-.7-.7 3.6 3.6 0 01-1 .1z"/></svg>
                 <svg class="icon-btn__auto" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5a.75.75 0 01.75.75v11.5a.75.75 0 01-1.5 0V2.25A.75.75 0 018 1.5zM3.5 8a4.5 4.5 0 019 0 .75.75 0 01-1.5 0 3 3 0 10-6 0 .75.75 0 01-1.5 0z"/></svg>
             </button>
             <button class="lang-switch" id="lang-switch" data-i18n-title="lang.menu">中文</button>
-            <div class="titlebar__status" id="status-line"></div>
+            <fluent-progress-bar class="titlebar__progress" id="global-progress" value="0" hidden></fluent-progress-bar>
         </header>
 
-        <nav class="sidebar">
-            <div class="rail">
-                            <!-- 选中指示条：整栏只此一条，切视图时滑过去（位置由 JS 同步） -->
-                            <span class="rail__indicator" aria-hidden="true"></span>
-                            <button class="rail__item rail__item--import" data-nav="welcome">
-                                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7">
-                                                                <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" stroke-linecap="round" stroke-linejoin="round" />
-                                </svg>
-                                <span data-i18n="nav.import"></span>
-                            </button>
-                            <button class="rail__item is-active" data-nav="browse">
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7">
-                        <rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" />
-                        <rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" />
-                    </svg>
-                    <span data-i18n="nav.browse"></span>
-                </button>
-                <button class="rail__item" data-nav="tree">
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7">
-                        <path d="M4 6h6M4 12h9M4 18h13" stroke-linecap="round" />
-                    </svg>
-                    <span data-i18n="nav.tree"></span>
-                </button>
-                <button class="rail__item" data-nav="export">
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7">
-                                        <path d="M12 15V3m0 0L8 7m4-4 4 4M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4" stroke-linecap="round" stroke-linejoin="round" />
-                    </svg>
-                    <span data-i18n="nav.export"></span>
-                </button>
-                <button class="rail__item" data-nav="settings">
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7">
-                        <circle cx="12" cy="12" r="3.2" />
-                        <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-2.9 1.2 2 2 0 1 1-4 0 1.7 1.7 0 0 0-2.9-1.2l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1A1.7 1.7 0 0 0 3 15a2 2 0 1 1 0-4 1.7 1.7 0 0 0 1.5-2.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 10 4.6a2 2 0 1 1 4 0A1.7 1.7 0 0 0 16.9 6l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1A1.7 1.7 0 0 0 21 11a2 2 0 1 1 0 4z" stroke-linecap="round" stroke-linejoin="round" />
-                    </svg>
-                    <span data-i18n="nav.settings"></span>
-                </button>
-                <button class="rail__item" data-nav="log">
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7">
-                        <path d="M5 7h14M5 12h14M5 17h9" stroke-linecap="round" />
-                    </svg>
-                    <span data-i18n="nav.log"></span>
-                </button>
-                <div class="rail__spacer"></div>
-                                <button class="rail__item rail__item--ghost" id="btn-reset" title="Reset">
-                                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7">
-                                        <path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5" stroke-linecap="round" stroke-linejoin="round" />
-                                    </svg>
-                                    <span data-i18n="nav.reset"></span>
-                                </button>
-                                <button class="rail__item rail__item--ghost" id="btn-about">
-                    <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7">
-                        <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" stroke-linecap="round" />
-                    </svg>
-                    <span data-i18n="nav.about"></span>
-                </button>
-            </div>
-
+        <aside class="sidebar" id="sidebar">
             <aside class="panel" id="side-panel">
                 <div class="panel__header">
                     <h2 id="side-title"></h2>
                 </div>
                 <div class="panel__body" id="side-body"></div>
             </aside>
-        </nav>
+            <div class="sidebar__footer">
+                <button class="sidebar__action sidebar__action--danger" id="btn-reset" type="button" data-i18n-title="nav.reset">
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span data-i18n="nav.reset"></span>
+                </button>
+                <button class="sidebar__action" id="btn-about" type="button" data-i18n-title="nav.about">
+                    <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8">
+                        <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" stroke-linecap="round" />
+                    </svg>
+                    <span data-i18n="nav.about"></span>
+                </button>
+            </div>
+        </aside>
 
         <main class="main" id="main">
             <section class="view" data-view="welcome" id="view-welcome">
                 <div class="welcome">
                     <div class="welcome__glow"></div>
-                    <div class="welcome__logo" aria-hidden="true">
-                        <svg viewBox="0 0 128 128" width="64" height="64">
-                            <defs>
-                                <linearGradient id="hero-accent" x1="0.1" y1="0" x2="1" y2="1">
-                                    <stop offset="0" stop-color="#6ad6ff"/><stop offset="1" stop-color="#0078d4"/>
-                                </linearGradient>
-                                <linearGradient id="hero-patch" x1="0" y1="0" x2="1" y2="1">
-                                    <stop offset="0" stop-color="#9fe9ff"/><stop offset="1" stop-color="#3aa8e0"/>
-                                </linearGradient>
-                            </defs>
-                            <path d="M14 42 L62 18 L62 90 L14 114 Z" fill="url(#hero-accent)"/>
-                            <path d="M14 42 L62 18 L114 42 L66 70 Z" fill="#8fdcff" opacity="0.34"/>
-                            <path d="M66 18 L114 42 L114 88 L66 64" fill="none" stroke="#4cc2ff"
-                                  stroke-opacity="0.7" stroke-width="9" stroke-linejoin="round" stroke-linecap="round"/>
-                            <g transform="rotate(-14 96 40)">
-                                <rect x="68" y="14" width="52" height="42" rx="9" fill="url(#hero-patch)"/>
-                                <path d="M80 28 h28 M80 42 h28" stroke="#0b2130" stroke-opacity="0.5"
-                                      stroke-width="6" stroke-linecap="round"/>
-                            </g>
-                        </svg>
-                    </div>
-                    <h1><span data-i18n="welcome.title1"></span><br /><span class="accent" data-i18n="welcome.title2"></span></h1>
-                    <p class="welcome__lead" data-i18n="welcome.lead"></p>
-                    <!-- 导入进度：放在按钮的位置上。以前导入只有标题栏那条 2px 细线，
-                         点完「选择游戏目录」后界面几乎没反应，很容易以为没点上。 -->
-                    <div class="welcome__progress" id="welcome-progress" hidden>
-                        <div class="welcome__progress-head">
-                            <span class="welcome__progress-title" data-i18n="import.progress.title"></span>
-                            <span class="welcome__progress-percent" id="welcome-progress-percent">0%</span>
+                    <div class="welcome__copy">
+                        <div class="welcome__eyebrow">
+                            <span class="welcome__eyebrow-dot"></span>
+                            <span data-i18n="welcome.eyebrow"></span>
                         </div>
-                        <div class="progress-track" id="welcome-progress-track"
-                             role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-                            <span class="progress-track__fill" id="welcome-progress-fill"></span>
+                        <h1><span data-i18n="welcome.title1"></span><br /><span class="accent" data-i18n="welcome.title2"></span></h1>
+                        <p class="welcome__lead" data-i18n="welcome.lead"></p>
+                        <!-- 导入进度：放在按钮的位置上。 -->
+                        <div class="welcome__progress" id="welcome-progress" hidden>
+                            <div class="welcome__progress-head">
+                                <span class="welcome__progress-title" data-i18n="import.progress.title"></span>
+                                <span class="welcome__progress-percent" id="welcome-progress-percent">0%</span>
+                            </div>
+                            <div class="progress-track" id="welcome-progress-track"
+                                 role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                                <span class="progress-track__fill" id="welcome-progress-fill"></span>
+                            </div>
+                            <div class="welcome__progress-meta">
+                                <span id="welcome-progress-stage"></span>
+                                <span id="welcome-progress-time"></span>
+                            </div>
+                            <p class="welcome__progress-detail" id="welcome-progress-detail" hidden></p>
                         </div>
-                        <div class="welcome__progress-meta">
-                            <span id="welcome-progress-stage"></span>
-                            <span id="welcome-progress-time"></span>
+                        <div class="welcome__actions" id="welcome-actions">
+                            <fluent-button appearance="primary" size="large" id="btn-load-folder">
+                                <svg slot="start" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
+                                    <path d="M3 7h6l2 2h10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke-linejoin="round" />
+                                </svg>
+                                <span data-i18n="welcome.pickFolder"></span>
+                            </fluent-button>
+                            <fluent-button appearance="outline" size="large" id="btn-load-file" data-i18n="welcome.pickFile"></fluent-button>
                         </div>
-                        <p class="welcome__progress-detail" id="welcome-progress-detail" hidden></p>
-                    </div>
-                    <div class="welcome__actions" id="welcome-actions">
-                        <fluent-button appearance="accent" size="large" id="btn-load-folder">
-                            <svg slot="start" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2">
-                                <path d="M3 7h6l2 2h10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" stroke-linejoin="round" />
-                            </svg>
-                            <span data-i18n="welcome.pickFolder"></span>
-                        </fluent-button>
-                        <fluent-button appearance="outline" size="large" id="btn-load-file" data-i18n="welcome.pickFile"></fluent-button>
-                    </div>
-                    <!-- 可选：用户提供的 dummy DLL，用于 metadata 无法解析的 IL2CPP 包。 -->
-                    <div class="welcome__optional" id="welcome-dummies">
-                        <div class="welcome__optional-title" data-i18n="welcome.dummyLabel"></div>
-                        <div class="field-row">
-                            <fluent-text-input class="field" id="dummy-dir" data-i18n-placeholder="welcome.dummyPlaceholder"></fluent-text-input>
-                            <fluent-button appearance="subtle" id="btn-pick-dummy" data-i18n="export.pickDir"></fluent-button>
+                        <!-- 可选：用户提供的 dummy DLL，用于 metadata 无法解析的 IL2CPP 包。 -->
+                        <div class="welcome__optional" id="welcome-dummies">
+                            <div class="welcome__optional-title" data-i18n="welcome.dummyLabel"></div>
+                            <div class="field-row">
+                                <fluent-text-input class="field" id="dummy-dir" data-i18n-placeholder="welcome.dummyPlaceholder"></fluent-text-input>
+                                <fluent-button appearance="outline" id="btn-pick-dummy" data-i18n="export.pickDir"></fluent-button>
+                            </div>
+                            <p class="welcome__optional-hint" data-i18n="welcome.dummyHint"></p>
                         </div>
-                        <p class="welcome__optional-hint" data-i18n="welcome.dummyHint"></p>
+                        <dl class="welcome__facts" id="welcome-facts"></dl>
                     </div>
-                    <dl class="welcome__facts" id="welcome-facts"></dl>
+                    <aside class="welcome__visual" aria-hidden="true">
+                        <div class="workbench">
+                            <div class="workbench__head">
+                                <span class="workbench__kicker" data-i18n="welcome.workflow.title"></span>
+                                <span class="workbench__badge">LOCAL</span>
+                            </div>
+                            <ol class="workbench__steps">
+                                <li class="workbench__step">
+                                    <span class="workbench__num">01</span>
+                                    <div class="workbench__step-copy">
+                                        <strong data-i18n="welcome.workflow.importTitle"></strong>
+                                        <span data-i18n="welcome.workflow.importHint"></span>
+                                    </div>
+                                </li>
+                                <li class="workbench__step">
+                                    <span class="workbench__num">02</span>
+                                    <div class="workbench__step-copy">
+                                        <strong data-i18n="welcome.workflow.inspectTitle"></strong>
+                                        <span data-i18n="welcome.workflow.inspectHint"></span>
+                                    </div>
+                                </li>
+                                <li class="workbench__step">
+                                    <span class="workbench__num">03</span>
+                                    <div class="workbench__step-copy">
+                                        <strong data-i18n="welcome.workflow.exportTitle"></strong>
+                                        <span data-i18n="welcome.workflow.exportHint"></span>
+                                    </div>
+                                </li>
+                            </ol>
+                            <div class="workbench__tiles">
+                                <span class="workbench__tile workbench__tile--texture">Texture2D</span>
+                                <span class="workbench__tile workbench__tile--material">Material</span>
+                                <span class="workbench__tile workbench__tile--mesh">Mesh</span>
+                                <span class="workbench__tile workbench__tile--audio">AudioClip</span>
+                                <span class="workbench__tile workbench__tile--prefab">Prefab</span>
+                            </div>
+                            <div class="workbench__foot">
+                                <span class="workbench__foot-dot"></span>
+                                <span data-i18n="welcome.workflow.local"></span>
+                            </div>
+                        </div>
+                    </aside>
                 </div>
             </section>
 
@@ -245,7 +263,7 @@
                 <div class="content-search" id="content-search" hidden>
                     <div class="content-search__bar">
                         <fluent-text-input class="content-search__input" id="content-search-input" data-i18n-placeholder="search.text.placeholder"></fluent-text-input>
-                        <fluent-button appearance="accent" id="btn-content-search" data-i18n="search.text.run"></fluent-button>
+                            <fluent-button appearance="primary" id="btn-content-search" data-i18n="search.text.run"></fluent-button>
                         <fluent-button appearance="subtle" id="btn-content-search-close" data-i18n="common.cancel"></fluent-button>
                     </div>
                     <p class="content-search__hint" data-i18n="search.text.hint"></p>
@@ -276,7 +294,7 @@
                         <div class="load-sentinel" id="grid-sentinel" aria-hidden="true"></div>
                         <div class="empty" id="asset-empty" hidden>
                             <p data-i18n="browse.empty"></p>
-                            <fluent-button appearance="accent" id="btn-load-from-empty" data-i18n="browse.selectFromEmpty"></fluent-button>
+                            <fluent-button appearance="primary" id="btn-load-from-empty" data-i18n="browse.selectFromEmpty"></fluent-button>
                         </div>
                         <div class="batch-bar" id="batch-bar" hidden>
                             <span class="batch-bar__count" id="batch-count"></span>
@@ -289,7 +307,7 @@
                                 <fluent-checkbox id="batch-subfolder"></fluent-checkbox>
                                 <span class="check-row__text" data-i18n="batch.subfolder"></span>
                             </label>
-                            <fluent-button appearance="accent" id="btn-batch-export" data-i18n="batch.export"></fluent-button>
+                               <fluent-button appearance="primary" id="btn-batch-export" data-i18n="batch.export"></fluent-button>
                             <fluent-button appearance="subtle" id="btn-batch-invert" data-i18n="batch.invert" data-i18n-title="batch.invertHint"></fluent-button>
                             <fluent-button appearance="subtle" id="btn-batch-clear" data-i18n="batch.clear"></fluent-button>
                         </div>
@@ -302,8 +320,16 @@
             </section>
 
             <section class="view" data-view="tree" id="view-tree">
-                <div class="tree-view">
-                    <div id="tree-root" class="tree" role="tree"></div>
+                <div class="page-panel">
+                    <header class="page-header">
+                        <div>
+                            <h1 data-i18n="panel.tree"></h1>
+                            <p data-i18n="tree.pageHint"></p>
+                        </div>
+                    </header>
+                    <div class="tree-view">
+                        <div id="tree-root" class="tree" role="tree"></div>
+                    </div>
                 </div>
             </section>
 
@@ -367,7 +393,7 @@
                         <div class="preset-grid" id="preset-grid"></div>
                     </div>
                     <div class="row">
-                        <fluent-button appearance="accent" id="btn-export" data-i18n="export.start"></fluent-button>
+                        <fluent-button appearance="primary" id="btn-export" data-i18n="export.start"></fluent-button>
                         <fluent-button appearance="outline" id="btn-health" data-i18n="export.health"></fluent-button>
                         <fluent-button appearance="outline" id="btn-health-shaders" data-i18n="export.healthShaders" data-i18n-title="export.healthShadersHint"></fluent-button>
                         <fluent-button appearance="subtle" id="btn-open-output" disabled data-i18n="export.openOutput"></fluent-button>
