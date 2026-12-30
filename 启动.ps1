@@ -5,7 +5,7 @@
 .DESCRIPTION
     放在仓库根目录。双击本文件（或它同目录的 启动.cmd）即可：
 
-      第一次：自动把程序编译出来（会检查并补装 .NET 10 SDK、拉取依赖）
+      第一次：自动把程序编译出来（会检查并补装 .NET 11 SDK、拉取依赖）
       以后  ：直接打开界面，不再编译，几秒钟
 
     编译产物用自包含发布（publish\），所以之后就算换了台没装 .NET 的机器，
@@ -54,7 +54,7 @@ $ErrorActionPreference = 'Stop'
 
 $root = $PSScriptRoot
 $publishedExe = Join-Path $root 'publish\RipPatch-win-x64\RipPatch.exe'
-$builtExe = Join-Path $root 'RipPatch\bin\Release\net10.0\RipPatch.exe'
+$builtExe = Join-Path $root 'RipPatch\bin\Release\net11.0\RipPatch.exe'
 $arp = Join-Path $root 'tools\arp.ps1'
 
 function Say($text, $color = 'Gray') {
@@ -96,7 +96,7 @@ function Test-Published {
 #
 # 为什么重建 bin\Release 而不是重新 publish：
 #   publish 要几分钟，日常改一行代码不值当；bin\Release 是 framework-dependent 的，
-#   在这台装了 .NET 10 的机器上跑得起来，拿来测试足够。
+#   在这台装了 .NET 11 的机器上跑得起来，拿来测试足够。
 #   publish\ 仍然只在没有 bin、或者你显式 -Force 时才做。
 
 # 一个新程序，早于这些文件就算「旧了」。只列会改变行为的
@@ -199,7 +199,7 @@ function Build-Dev {
         throw "找不到 $arp。启动器必须放在仓库根目录（和 tools\ 同级）。"
     }
     Say '编译当前代码（Release）...' 'Cyan'
-    Say '前端文件会随构建一起复制到 bin\Release\net10.0\wwwroot，改完界面也能立刻看到。' 'DarkGray'
+    Say '前端文件会随构建一起复制到 bin\Release\net11.0\wwwroot，改完界面也能立刻看到。' 'DarkGray'
     Say ''
 
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $arp, 'build', '-Configuration', 'Release')
@@ -259,6 +259,17 @@ function Start-App([string]$exe) {
     Say "程序：$exe" 'DarkGray'
     Say ''
 
+    # apphost 不会自动发现 %USERPROFILE%\.dotnet 里解压安装的运行时；
+    # publish 是自包含的，但退回 bin\Release 的框架依赖产物时显式指定 DOTNET_ROOT。
+    if (-not $env:DOTNET_ROOT) {
+        $userDotnet = Join-Path $env:USERPROFILE '.dotnet'
+        $userRuntime = Join-Path $userDotnet 'shared\Microsoft.NETCore.App'
+        if ((Test-Path -LiteralPath (Join-Path $userDotnet 'dotnet.exe')) -and
+            (Get-ChildItem -LiteralPath $userRuntime -Directory -Filter '11.*' -ErrorAction SilentlyContinue)) {
+            $env:DOTNET_ROOT = $userDotnet
+        }
+    }
+
     # 工作目录设成程序所在目录：设置文件、日志都写在它旁边。
     Push-Location (Split-Path -Parent $exe)
     try {
@@ -300,7 +311,7 @@ try {
             if (-not (Test-Ready)) {
                 throw "还没有编译过的程序，且指定了 -NoBuild。先双击启动器（或跑 `"$arp publish`"）编译一次。"
             }
-            Say '按 -NoBuild 跳过了发布，将使用 bin\Release 里的程序（需要本机装有 .NET 10 运行时）。' 'Yellow'
+            Say '按 -NoBuild 跳过了发布，将使用 bin\Release 里的程序（需要本机装有 .NET 11 运行时）。' 'Yellow'
         } else {
             Build-IfNeeded
         }
@@ -344,7 +355,7 @@ catch {
     Say '这个窗口先别关，把上面所有内容截图或复制发出来即可。' 'Yellow'
     Say ''
     Say '常见情况：' 'Gray'
-    Say '  · 没装 .NET 10 SDK      → 重跑一次，启动器会自动装' 'Gray'
+    Say '  · 没装 .NET 11 SDK      → 重跑一次，启动器会自动装' 'Gray'
     Say '  · 缺 WebView2           → 装 Edge WebView2 运行时，或改用浏览器模式' 'Gray'
     Say '  · 网络访问不了 GitHub   → 检查代理' 'Gray'
     Say ''

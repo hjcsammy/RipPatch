@@ -35,6 +35,7 @@ namespace ShaderRipper.Emit
         private readonly List<(string type, string name)> _uniforms = new();
         private readonly HashSet<string> _samplers = new(StringComparer.Ordinal);
         private readonly Dictionary<string, string> _samplerKind = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _matrixColumns = new(StringComparer.Ordinal);
         /// <summary>
         /// Is this a name Unity synthesises for a texture property?
         ///
@@ -315,6 +316,7 @@ namespace ShaderRipper.Emit
             // gl_FragCoord is rewritten to sv_position (see the identifier map),
             // and that rewritten reference needs the SV_Position input.
             _usesSvPosition = !_vertex && src.Contains("gl_FragCoord", StringComparison.Ordinal);
+            _usesSampleId = !_vertex && src.Contains("gl_SampleID", StringComparison.Ordinal);
             // A depth-only pass writes gl_FragDepth; HLSL has no such variable, so
             // the value has to leave through an `SV_Depth` out parameter.
             _usesFragDepth = !_vertex && src.Contains("gl_FragDepth", StringComparison.Ordinal);
@@ -364,6 +366,7 @@ namespace ShaderRipper.Emit
         private readonly bool _usesInstance;
         private readonly bool _usesVertex;
         private readonly bool _usesSvPosition;
+        private readonly bool _usesSampleId;
         private readonly bool _usesFragDepth;
 
         /// <summary>
@@ -773,22 +776,16 @@ namespace ShaderRipper.Emit
         private static readonly Dictionary<string, string> SynthHelperText =
             new(StringComparer.Ordinal)
         {
+            ["mix"] = MixHelpers(),
             ["mod"] = string.Concat(new[] { "float", "float2", "float3", "float4" }
                 .Select(type => $"{type} _sri_mod({type} x, {type} y) {{ return x - y * floor(x / y); }}\n")
                 .Concat(new[] { "float2", "float3", "float4" }
                     .Select(type => $"{type} _sri_mod({type} x, float y) {{ return x - y * floor(x / y); }}\n"))) + "\n",
-            ["bitfieldInsert"] =
-                "int _sri_bitfieldInsert(int base, int insert, int offset, int bits)\n" +
-                "{\n    int mask = ((1 << bits) - 1) << offset;\n" +
-                "    return (base & ~mask) | ((insert << offset) & mask);\n}\n\n" +
-                "uint _sri_bitfieldInsert(uint base, uint insert, uint offset, uint bits)\n" +
-                "{\n    uint mask = ((1u << bits) - 1u) << offset;\n" +
-                "    return (base & ~mask) | ((insert << offset) & mask);\n}\n\n",
-            ["bitfieldExtract"] =
-                "int _sri_bitfieldExtract(int value, int offset, int bits)\n" +
-                "{\n    return (value >> offset) & ((1 << bits) - 1);\n}\n\n" +
-                "uint _sri_bitfieldExtract(uint value, uint offset, uint bits)\n" +
-                "{\n    return (value >> offset) & ((1u << bits) - 1u);\n}\n\n",
+            ["bitfieldInsert"] = BitfieldHelpers(insert: true),
+            ["bitfieldExtract"] = BitfieldHelpers(insert: false),
+            ["bitfieldReverse"] = string.Concat(new[] { "", "2", "3", "4" }.Select(suffix =>
+                $"int{suffix} _sri_bitfieldReverse(int{suffix} value) {{ return asint(reversebits(asuint(value))); }}\n" +
+                $"uint{suffix} _sri_bitfieldReverse(uint{suffix} value) {{ return reversebits(value); }}\n")) + "\n",
             ["atomicAdd"] =
                 "uint _sri_atomicAdd(inout uint dest, uint value)\n" +
                 "{\n    uint original;\n    InterlockedAdd(dest, value, original);\n" +
@@ -797,6 +794,57 @@ namespace ShaderRipper.Emit
                 "{\n    int original;\n    InterlockedAdd(dest, value, original);\n" +
                 "    return original;\n}\n\n",
         };
+
+        private static string MixHelpers()
+        {
+            var text = new StringBuilder();
+            for (int width = 1; width <= 4; width++)
+            {
+                string suffix = width == 1 ? "" : width.ToString();
+                string floats = "float" + suffix;
+                text.AppendLine($"{floats} _sri_mix({floats} x, {floats} y, {floats} a) {{ return lerp(x, y, a); }}");
+                if (width > 1)
+                    text.AppendLine($"{floats} _sri_mix({floats} x, {floats} y, float a) {{ return lerp(x, y, a); }}");
+                foreach (string baseType in new[] { "float", "int", "uint", "bool" })
+                {
+                    string type = baseType + suffix;
+                    text.AppendLine($"{type} _sri_mix({type} x, {type} y, bool{suffix} a) {{ return a ? y : x; }}");
+                }
+            }
+            return text.AppendLine().ToString();
+        }
+
+        private static string BitfieldHelpers(bool insert)
+        {
+            var text = new StringBuilder();
+            for (int width = 1; width <= 4; width++)
+            {
+                string suffix = width == 1 ? "" : width.ToString();
+                foreach (string baseType in new[] { "int", "uint" })
+                {
+                    string type = baseType + suffix;
+                    if (insert)
+                    {
+                        text.AppendLine($"{type} _sri_bitfieldInsert({type} value, {type} insert, int offset, int bits)")
+                            .AppendLine("{")
+                            .AppendLine("    if (bits == 0) return value;")
+                            .AppendLine("    uint mask = (0xffffffffu >> ((32 - bits) & 31)) << (offset & 31);")
+                            .AppendLine($"    return ({type})((asuint(value) & ~mask) | ((asuint(insert) << (offset & 31)) & mask));");
+                    }
+                    else
+                    {
+                        text.AppendLine($"{type} _sri_bitfieldExtract({type} value, int offset, int bits)")
+                            .AppendLine("{")
+                            .AppendLine("    if (bits == 0) return 0;");
+                        text.AppendLine(baseType == "int"
+                            ? "    return asint(asuint(value) << ((32 - offset - bits) & 31)) >> ((32 - bits) & 31);"
+                            : "    return (value >> (offset & 31)) & (0xffffffffu >> ((32 - bits) & 31));");
+                    }
+                    text.AppendLine("}").AppendLine();
+                }
+            }
+            return text.ToString();
+        }
 
         /// <summary>
         /// An SSBO / UBO interface block (`readonly buffer name { members };`).
@@ -848,18 +896,11 @@ namespace ShaderRipper.Emit
 
                     string arr = raw.Contains(mapped) ? raw[(raw.IndexOf(mapped, StringComparison.Ordinal) + mapped.Length)..] : "";
 
-                    // An `hlslcc_mtx4x4` member is a matrix, and four rows of a
-                    // matrix ARE `float4x4` -- the bytes and the `name[i]` spelling
-                    // are unchanged, but `mul` has an overload for the type and none
-                    // for a row array.  Declaring the rows instead is what forced
-                    // every product over this member to be written out one row at a
-                    // time.
-                    if (nm.StartsWith("hlslcc_mtx4x4", StringComparison.Ordinal))
-                    {
-                        type = "float4x4";
-                        arr = "";
-                    }
-                    members.Add($"{type}|{mapped}{tarr}{arr}");
+                    bool columnArray = nm.StartsWith("hlslcc_mtx4x4", StringComparison.Ordinal);
+                    string memberType = columnArray ? "float4x4" : type;
+                    if (columnArray) arr = "";
+                    if (memberType == "float4x4" && tarr.Length == 0 && arr.Length == 0) _matrixColumns.Add(mapped);
+                    members.Add($"{memberType}|{mapped}{tarr}{arr}");
                 }
             }
             if (members.Count == 0) return;
@@ -1051,7 +1092,11 @@ namespace ShaderRipper.Emit
                     if (close > br) arr = raw[br..(close + 1)];
                 }
 
-                if (storage == "uniform") _uniforms.Add((text, name + arr));
+                if (storage == "uniform")
+                {
+                    _uniforms.Add((text, name + arr));
+                    if (text == "float4x4" && arr.Length == 0) _matrixColumns.Add(name);
+                }
                 else if (storage == "in" && _vertex) _ins.Add((text, name + arr));
                 else if (storage == "out" && _vertex)
                     _varyingOut.Add((text, name + arr, VaryingSemantic(name, _varyingOut)));
@@ -1105,9 +1150,11 @@ namespace ShaderRipper.Emit
                 // redefinition.  `SamplerOf` spells the include's sampler at the
                 // call sites instead.
                 if (IncludeDeclared.Contains(name)) continue;
-                string tex = TextureShapes.TryGetValue(type, out var shape) ? shape.ObjectType : "Texture2D";
+                bool knownShape = TextureShapes.TryGetValue(type, out var shape);
+                string tex = knownShape ? shape.ObjectType : "Texture2D";
                 _sb.Append(tex).Append(' ').Append(name).Append(";\n");
-                if (type != "samplerBuffer") _sb.Append("SamplerState sampler_").Append(name).Append(";\n");
+                if (!knownShape || shape.Mipmapped)
+                    _sb.Append("SamplerState sampler_").Append(name).Append(";\n");
             }
             // Names already declared inside a cbuffer must not be declared again:
             // HLSL rejects the redefinition ("redefinition of '_SpecColor'"), and
@@ -1323,6 +1370,7 @@ namespace ShaderRipper.Emit
             {
                 if (varying) entryParams.Add(structName + " stage_in");
                 if (_usesSvPosition) entryParams.Add("float4 sv_position : SV_Position");
+                if (_usesSampleId) entryParams.Add("uint sv_sample_index : SV_SampleIndex");
                 if (_usesFragDepth) entryParams.Add("out float _frag_depth : SV_Depth");
             }
             if (entryParams.Count > 0) _sb.Append(string.Join(", ", entryParams));
@@ -1337,6 +1385,7 @@ namespace ShaderRipper.Emit
             // the mesh collapsed.
             var vertexInputs = _vertex ? _ins : new List<(string type, string name)>();
             if (_usesInstance) _sb.Append("    uint gl_InstanceID = sv_instance;\n");
+            if (_usesSampleId) _sb.Append("    int gl_SampleID = int(sv_sample_index);\n");
             if (_usesVertex) _sb.Append("    uint gl_VertexID = sv_vertex;\n");
             foreach (var (type, name) in vertexInputs)
                 _sb.Append("    ").Append(type).Append(' ').Append(name).Append(";\n");
@@ -1479,8 +1528,21 @@ namespace ShaderRipper.Emit
             var withMacro = TransformTexChain.Fold(folded);
             if (withMacro != null) { folded = withMacro; _usedTransformTex = true; }
             _sb.Clear();
-            foreach (string one in folded) _sb.Append(one).Append('\n');
+            foreach (string one in folded)
+                _sb.Append(_matrixColumns.Count == 0 ? one : MatrixIndex.Replace(one, ReadMatrixColumn)).Append('\n');
             return _sb.ToString();
+        }
+
+        private static readonly System.Text.RegularExpressions.Regex MatrixIndex =
+            new(@"(?<![\w.])([A-Za-z_]\w*)\s*\[\s*(?:([0-3])\s*\])?");
+
+        private string ReadMatrixColumn(System.Text.RegularExpressions.Match match)
+        {
+            string name = match.Groups[1].Value;
+            if (!_matrixColumns.Contains(name)) return match.Value;
+            return match.Groups[2].Success
+                ? Resolve.CbResolver.MatrixColumn(name, match.Groups[2].Value[0] - '0', 4)
+                : $"transpose({name})[";
         }
 
         private string StageReturn(bool varying, bool mrt)
@@ -1694,10 +1756,24 @@ namespace ShaderRipper.Emit
         /// </summary>
         private string Call(string name, List<string> args)
         {
-            if (name == "mod" && args.Count == 2)
+            if (args.Count == 1)
+            {
+                string value = args[0];
+                switch (name)
+                {
+                    case "not": return $"(!({value}))";
+                    case "bitCount": return $"asint(countbits(asuint({value})))";
+                    case "findLSB": return $"asint(firstbitlow(asuint({value})))";
+                    case "findMSB": return $"asint(firstbithigh({TypedIntegerLiteral(value)}))";
+                    case "bitfieldReverse":
+                        _synthHelpers.Add(name);
+                        return $"_sri_bitfieldReverse({TypedIntegerLiteral(value)})";
+                }
+            }
+            if ((name == "mod" && args.Count == 2) || (name == "mix" && args.Count == 3))
             {
                 _synthHelpers.Add(name);
-                return $"_sri_mod({args[0]}, {args[1]})";
+                return $"_sri_{name}({string.Join(", ", args)})";
             }
             name = name switch
             {
@@ -1743,7 +1819,12 @@ namespace ShaderRipper.Emit
                     case "textureSize" when args.Count == (shape.Mipmapped ? 2 : 1):
                         _synthHelpers.Add(kind);
                         return $"_sri_textureSize_{kind}({string.Join(", ", args)})";
-                    case "texelFetch" when !shape.Mipmapped && args.Count == 2:
+                    case "textureSamples" when shape.Multisampled && args.Count == 1:
+                        _synthHelpers.Add(kind);
+                        return $"_sri_textureSamples_{kind}({sampler})";
+                    case "texelFetch" when shape.Multisampled && args.Count == 3:
+                        return $"{sampler}.Load({args[1]}, {args[2]})";
+                    case "texelFetch" when !shape.Mipmapped && !shape.Multisampled && args.Count == 2:
                         return $"{sampler}.Load({args[1]})";
                     case "texelFetch" when shape.Offsets && args.Count == 3:
                         return $"{sampler}.Load(int{shape.Dimensions + 1}({args[1]}, {args[2]}))";
@@ -1789,8 +1870,19 @@ namespace ShaderRipper.Emit
             return null;
         }
 
+        private static readonly System.Text.RegularExpressions.Regex IntegerLiteral =
+            new(@"^[+-]?(?:0[xX][0-9a-fA-F]+|\d+)([uU])?$");
+
+        private static string TypedIntegerLiteral(string expression)
+        {
+            var match = IntegerLiteral.Match(expression);
+            if (!match.Success) return expression;
+            return match.Groups[1].Success ? $"uint({expression})" : $"int({expression})";
+        }
+
         private readonly record struct TextureShape(string ObjectType, int Dimensions,
-                                                    bool Offsets = true, bool Mipmapped = true);
+                                                    bool Offsets = true, bool Mipmapped = true,
+                                                    bool Multisampled = false);
 
         private static readonly Dictionary<string, TextureShape> TextureShapes = new(StringComparer.Ordinal)
         {
@@ -1802,6 +1894,8 @@ namespace ShaderRipper.Emit
             ["samplerCube"] = new("TextureCube", 2, Offsets: false),
             ["samplerCubeArray"] = new("TextureCubeArray", 3, Offsets: false),
             ["samplerBuffer"] = new("Buffer<float4>", 1, Offsets: false, Mipmapped: false),
+            ["sampler2DMS"] = new("Texture2DMS<float4>", 2, Offsets: false, Mipmapped: false, Multisampled: true),
+            ["sampler2DMSArray"] = new("Texture2DMSArray<float4>", 3, Offsets: false, Mipmapped: false, Multisampled: true),
         };
 
         private static string TextureSizeHelper(string kind, TextureShape shape)
@@ -1809,11 +1903,16 @@ namespace ShaderRipper.Emit
             string type = shape.Dimensions == 1 ? "int" : $"int{shape.Dimensions}";
             string dimensions = string.Join(", ", new[] { "width", "height", "depth" }.Take(shape.Dimensions));
             string lodParameter = shape.Mipmapped ? ", int lod" : "";
-            string outputs = shape.Mipmapped ? $"{dimensions}, levels" : dimensions;
+            string outputs = shape.Mipmapped ? $"{dimensions}, levels"
+                : shape.Multisampled ? $"{dimensions}, samples" : dimensions;
             string arguments = shape.Mipmapped ? $"lod, {outputs}" : outputs;
-            return $"{type} _sri_textureSize_{kind}({shape.ObjectType} tex{lodParameter})\n" +
-                   $"{{\n    uint {outputs};\n    tex.GetDimensions({arguments});\n" +
-                   $"    return {type}({dimensions});\n}}\n\n";
+            string size = $"{type} _sri_textureSize_{kind}({shape.ObjectType} tex{lodParameter})\n" +
+                          $"{{\n    uint {outputs};\n    tex.GetDimensions({arguments});\n" +
+                          $"    return {type}({dimensions});\n}}\n\n";
+            return shape.Multisampled
+                ? size + $"int _sri_textureSamples_{kind}({shape.ObjectType} tex)\n" +
+                  $"{{\n    uint {outputs};\n    tex.GetDimensions({arguments});\n    return int(samples);\n}}\n\n"
+                : size;
         }
 
         private static readonly System.Text.RegularExpressions.Regex Swizzle =
@@ -1954,7 +2053,6 @@ namespace ShaderRipper.Emit
 
         private static readonly Dictionary<string, string> Renamed = new(StringComparer.Ordinal)
         {
-            ["mix"] = "lerp",
             ["fract"] = "frac",
             ["dFdx"] = "ddx",
             ["dFdy"] = "ddy",

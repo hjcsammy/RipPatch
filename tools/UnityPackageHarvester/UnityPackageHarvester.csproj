@@ -10,7 +10,7 @@
          它与主工程**没有** ProjectReference：工具只「生成数据」，主工程只「读数据」，
          所以可以随时重跑工具而不影响主工程的构建图。 -->
     <OutputType>Exe</OutputType>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>

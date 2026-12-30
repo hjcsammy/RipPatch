@@ -2,7 +2,7 @@
 
     <PropertyGroup>
         <OutputType>Exe</OutputType>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
         <!-- 产物名：RipPatch.exe（项目名改了，程序集名默认会跟着走，这里显式固定） -->
         <AssemblyName>RipPatch</AssemblyName>
         <ImplicitUsings>enable</ImplicitUsings>
@@ -66,7 +66,8 @@
     <ItemGroup>
       <PackageReference Include="AssetRipper.Primitives" Version="3.2.0" />
       <PackageReference Include="DXDecompiler-ly" Version="0.0.1" />
-      <PackageReference Include="Lib.Harmony" Version="2.4.2" />
+      <!-- Harmony 2.x 不支持 .NET 11（CoreCLR 11），需用带 net11.0 目标的 3.x 预览版。 -->
+      <PackageReference Include="Lib.Harmony" Version="3.0.0-rc.13" />
       <!-- Sprite 轮廓生成的三角化：libtess2 的 C# 移植（MIT），对应 Unity 原版的外部依赖 libtess2。 -->
       <PackageReference Include="LibTessDotNet" Version="1.1.15" />
       <PackageReference Include="NativeFileDialog" Version="1.0.0" />
@@ -136,10 +137,11 @@
       <ProjectReference Include="..\AssetRipper\Source\AssetRipper.GUI.Web\AssetRipper.GUI.Web.csproj" />
       <!-- The decompiler library, referenced so the patcher can call it in-process
                  instead of spawning ShaderRipper.exe and reading files back.
-                 ShaderRipper is a git submodule pinned to tag v1.2.5.
-                 v1.2.5 is required: this project calls
-                 `ShaderDecompiler.Translate(model, includeDxbc)` and reads
-                 `ShaderResult.DxbcPrograms`, neither of which exists in v1.2.4. -->
+                 ShaderRipper is pinned to tag v1.2.6.
+                 v1.2.6 is required: this project calls
+                 `ShaderDecompiler.Translate(model, includeDxbc)`, reads
+                 `ShaderResult.DxbcPrograms` (v1.2.5+), and the shader bridge uses
+                 the GrabPass/UsePass fields added in v1.2.6. -->
             <ProjectReference Include="..\ShaderRipper\src\ShaderRipper\ShaderRipper.csproj" />
     </ItemGroup>
 
@@ -150,7 +152,10 @@
          Build 和 Publish 各挂一个 target：Publish 不会触发 Build 的 AfterTargets，
          而 `dotnet publish` 的产物目录是 $(PublishDir) 而不是 $(OutDir)。 -->
     <PropertyGroup>
-        <ShaderRipperLibDir>$(MSBuildThisFileDirectory)..\ShaderRipper\src\ShaderRipper\bin\$(Configuration)\$(TargetFramework)\</ShaderRipperLibDir>
+        <!-- ShaderRipper keeps its own target framework (currently net10.0); the
+             drop-in copy must not follow RipPatch's target framework. -->
+        <ShaderRipperTargetFramework>net10.0</ShaderRipperTargetFramework>
+        <ShaderRipperLibDir>$(MSBuildThisFileDirectory)..\ShaderRipper\src\ShaderRipper\bin\$(Configuration)\$(ShaderRipperTargetFramework)\</ShaderRipperLibDir>
     </PropertyGroup>
 
     <ItemGroup>

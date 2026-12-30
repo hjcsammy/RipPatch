@@ -33,33 +33,29 @@ internal sealed class BundleFileBlockReader : IDisposable
 		// Avoid storing entire non-compresed entries in memory by mapping a stream to the block location.
 		if (m_blocksInfo.StorageBlocks.Length == 1 && m_blocksInfo.StorageBlocks[0].CompressionType == CompressionType.None)
 		{
-			if (m_dataOffset + entry.Offset + entry.Size > m_stream.Length)
+			long position = m_dataOffset + m_blocksInfo.StorageBlocks[0].Offset + entry.Offset;
+			if (position + entry.Size > m_stream.Length)
 			{
 				throw new InvalidFormatException("Entry extends beyond the end of the stream.");
 			}
-			return m_stream.CreatePartial(m_dataOffset + entry.Offset, entry.Size);
+			return m_stream.CreatePartial(position, entry.Size);
 		}
 
 		// find block offsets
 		int blockIndex;
-		long blockCompressedOffset = 0;
 		long blockDecompressedOffset = 0;
 		for (blockIndex = 0; blockDecompressedOffset + m_blocksInfo.StorageBlocks[blockIndex].UncompressedSize <= entry.Offset; blockIndex++)
 		{
-			blockCompressedOffset += m_blocksInfo.StorageBlocks[blockIndex].CompressedSize;
 			blockDecompressedOffset += m_blocksInfo.StorageBlocks[blockIndex].UncompressedSize;
 		}
 		long entryOffsetInsideBlock = entry.Offset - blockDecompressedOffset;
 
 		using SmartStream entryStream = CreateStream(entry.Size);
 		long left = entry.Size;
-		m_stream.Position = m_dataOffset + blockCompressedOffset;
 
 		// copy data of all blocks used by current entry to new stream
 		while (left > 0)
 		{
-			byte[]? rentedArray;
-
 			long blockStreamOffset;
 			Stream blockStream;
 			StorageBlock block = m_blocksInfo.StorageBlocks[blockIndex];
@@ -69,23 +65,26 @@ internal sealed class BundleFileBlockReader : IDisposable
 				// so we don't need to unpack it once again. Instead we can use cached stream
 				blockStreamOffset = 0;
 				blockStream = m_cachedBlockStream;
-				rentedArray = null;
-				m_stream.Position += block.CompressedSize;
 			}
 			else
 			{
 				CompressionType compressType = block.CompressionType;
 				if (compressType is CompressionType.None)
 				{
-					blockStreamOffset = m_dataOffset + blockCompressedOffset;
+					blockStreamOffset = m_dataOffset + block.Offset;
 					blockStream = m_stream;
-					rentedArray = null;
 				}
 				else
 				{
 					blockStreamOffset = 0;
+					if (m_cachedBlockArray != null)
+					{
+						ArrayPool<byte>.Shared.Return(m_cachedBlockArray);
+						m_cachedBlockArray = null;
+					}
 					m_cachedBlockIndex = blockIndex;
-					m_cachedBlockStream.Move(CreateTemporaryStream(block.UncompressedSize, out rentedArray));
+					m_cachedBlockStream.Move(CreateTemporaryStream(block.UncompressedSize, out m_cachedBlockArray));
+					m_stream.Position = m_dataOffset + block.Offset;
 					switch (compressType)
 					{
 						case CompressionType.Lzma:
@@ -145,13 +144,8 @@ internal sealed class BundleFileBlockReader : IDisposable
 			partialStream.CopyTo(entryStream);
 			blockIndex++;
 
-			blockCompressedOffset += block.CompressedSize;
 			left -= size;
 
-			if (rentedArray != null)
-			{
-				ArrayPool<byte>.Shared.Return(rentedArray);
-			}
 		}
 		if (left < 0)
 		{
@@ -165,6 +159,11 @@ internal sealed class BundleFileBlockReader : IDisposable
 	{
 		m_isDisposed = true;
 		m_cachedBlockStream.FreeReference();
+		if (m_cachedBlockArray != null)
+		{
+			ArrayPool<byte>.Shared.Return(m_cachedBlockArray);
+			m_cachedBlockArray = null;
+		}
 	}
 
 	private static SmartStream CreateStream(long decompressedSize)
@@ -212,6 +211,7 @@ internal sealed class BundleFileBlockReader : IDisposable
 	private readonly long m_dataOffset;
 
 	private readonly SmartStream m_cachedBlockStream = SmartStream.CreateNull();
+	private byte[]? m_cachedBlockArray;
 	private int m_cachedBlockIndex = -1;
 
 	private bool m_isDisposed = false;

@@ -206,7 +206,7 @@ internal static class MonoBehaviourFields
 						.ToString("0.####", CultureInfo.InvariantCulture),
 					PrimitiveType.Double => BitConverter.Int64BitsToDouble(unchecked((long)bits))
 						.ToString("0.####", CultureInfo.InvariantCulture),
-					PrimitiveType.String => value.CValue as string ?? "",
+					PrimitiveType.String => value.AsString.String,
 					_ => value.CValue?.ToString() ?? bits.ToString(CultureInfo.InvariantCulture),
 				};
 			}

@@ -1,5 +1,6 @@
 ﻿using AssetRipper.IO.Endian;
 using AssetRipper.IO.Files.SerializedFiles.IO;
+using AssetRipper.IO.Files.SerializedFiles.Parser.TypeTrees;
 using AssetRipper.IO.Files.Streams.Smart;
 
 namespace AssetRipper.IO.Files.SerializedFiles.Parser;
@@ -49,7 +50,7 @@ public sealed class SerializedFileMetadata
 		bool swapEndianess = ReadSwapEndianess(stream, header);
 		EndianType endianess = swapEndianess ? EndianType.BigEndian : EndianType.LittleEndian;
 		using SerializedReader reader = new SerializedReader(stream, endianess, header.Version);
-		Read(reader, header.DataOffset);
+		Read(reader, header);
 	}
 
 	private bool ReadSwapEndianess(SmartStream stream, SerializedFileHeader header)
@@ -72,8 +73,9 @@ public sealed class SerializedFileMetadata
 		}
 	}
 
-	private void Read(SerializedReader reader, long dataOffset)
+	private void Read(SerializedReader reader, SerializedFileHeader header)
 	{
+		long metadataStart = reader.BaseStream.Position;
 		if (HasSignature(reader.Generation))
 		{
 			string signature = reader.ReadStringZeroTerm();
@@ -99,7 +101,7 @@ public sealed class SerializedFileMetadata
 			LongFileID = reader.ReadUInt32();
 		}
 
-		Object = reader.ReadObjectInfoArray(LongFileID != 0, Types, dataOffset);
+		Object = reader.ReadObjectInfoArray(LongFileID != 0, Types, header.DataOffset);
 
 		if (HasScriptTypes(reader.Generation))
 		{
@@ -112,9 +114,69 @@ public sealed class SerializedFileMetadata
 		{
 			RefTypes = reader.ReadSerializedTypeArray<SerializedTypeReference>(EnableTypeTree);
 		}
+		if (reader.Generation >= FormatVersion.SharedSubtreeSupport)
+		{
+			int count = reader.ReadInt32();
+			if (count < 0 || count > (reader.BaseStream.Length - reader.BaseStream.Position) / 20)
+			{
+				throw new InvalidDataException($"Invalid shared subtree count: {count}.");
+			}
+			SharedSubtrees = new TypeTree[count];
+			for (int i = 0; i < count; i++)
+			{
+				TypeTree subtree = new();
+				subtree.ReadBlob(reader);
+				SharedSubtrees[i] = subtree;
+			}
+			LinkSharedSubtrees(Types, RefTypes, SharedSubtrees);
+		}
 		if (HasUserInformation(reader.Generation))
 		{
 			UserInformation = reader.ReadStringZeroTerm();
+		}
+		if (reader.Generation >= FormatVersion.DataComponentOwners)
+		{
+			ReadDataComponentTables(reader, checked(metadataStart + header.MetadataSize));
+		}
+	}
+
+	private void ReadDataComponentTables(SerializedReader reader, long metadataEnd)
+	{
+		DataComponentOwners = new DataComponentOwner[ReadCount(16, "owner")];
+		for (int i = 0; i < DataComponentOwners.Length; i++)
+		{
+			reader.AlignStream();
+			DataComponentOwners[i] = new(reader.ReadInt64(), reader.ReadInt64());
+		}
+		if (reader.Generation >= FormatVersion.DataComponentPrefabFields)
+		{
+			bool hasHideFlags = reader.Generation < FormatVersion.DataComponentHideFlagsInPayload;
+			DataComponentPrefabFields = new DataComponentPrefabFields[ReadCount(hasHideFlags ? 40 : 36, "prefab fields")];
+			for (int i = 0; i < DataComponentPrefabFields.Length; i++)
+			{
+				reader.AlignStream();
+				long fileID = reader.ReadInt64();
+				uint hideFlags = hasHideFlags ? reader.ReadUInt32() : 0;
+				DataComponentPrefabFields[i] = new(fileID, reader.ReadInt32(), reader.ReadInt64(),
+					reader.ReadInt64(), reader.ReadInt64(), hideFlags);
+			}
+		}
+
+		int ReadCount(int rowSize, string table)
+		{
+			Stream stream = reader.BaseStream;
+			long limit = Math.Min(metadataEnd, stream.Length);
+			if (limit - stream.Position < sizeof(int))
+			{
+				throw new InvalidDataException($"Missing data component {table} count.");
+			}
+			int count = reader.ReadInt32();
+			long padding = count > 0 ? (-stream.Position & 3) : 0;
+			if (count < 0 || padding + (long)rowSize * count > limit - stream.Position)
+			{
+				throw new InvalidDataException($"Invalid data component {table} count: {count}.");
+			}
+			return count;
 		}
 	}
 
@@ -167,9 +229,44 @@ public sealed class SerializedFileMetadata
 		{
 			writer.WriteSerializedTypeArray(RefTypes, EnableTypeTree);
 		}
+		if (writer.Generation >= FormatVersion.SharedSubtreeSupport)
+		{
+			writer.Write(SharedSubtrees.Length);
+			foreach (TypeTree subtree in SharedSubtrees)
+			{
+				subtree.WriteBlob(writer);
+			}
+		}
 		if (HasUserInformation(writer.Generation))
 		{
 			writer.WriteStringZeroTerm(UserInformation);
+		}
+		if (writer.Generation >= FormatVersion.DataComponentOwners)
+		{
+			writer.Write(DataComponentOwners.Length);
+			foreach (DataComponentOwner owner in DataComponentOwners)
+			{
+				writer.AlignStream();
+				writer.Write(owner.FileID);
+				writer.Write(owner.OwnerFileID);
+			}
+		}
+		if (writer.Generation >= FormatVersion.DataComponentPrefabFields)
+		{
+			writer.Write(DataComponentPrefabFields.Length);
+			foreach (DataComponentPrefabFields fields in DataComponentPrefabFields)
+			{
+				writer.AlignStream();
+				writer.Write(fields.FileID);
+				if (writer.Generation < FormatVersion.DataComponentHideFlagsInPayload)
+				{
+					writer.Write(fields.HideFlags);
+				}
+				writer.Write(fields.CorrespondingSourceOwnerFileIndex);
+				writer.Write(fields.CorrespondingSourceOwnerPathID);
+				writer.Write(fields.PrefabInstanceFileID);
+				writer.Write(fields.PrefabAssetFileID);
+			}
 		}
 	}
 
@@ -188,4 +285,20 @@ public sealed class SerializedFileMetadata
 	public FileIdentifier[] Externals { get; set; } = [];
 	public Utf8String UserInformation { get; set; } = Utf8String.Empty;
 	public SerializedTypeReference[] RefTypes { get; set; } = [];
+	public TypeTree[] SharedSubtrees { get; set; } = [];
+	public DataComponentOwner[] DataComponentOwners { get; set; } = [];
+	public DataComponentPrefabFields[] DataComponentPrefabFields { get; set; } = [];
+
+	internal static void LinkSharedSubtrees(SerializedType[] types, SerializedTypeReference[] refTypes, TypeTree[] subtrees)
+	{
+		if (subtrees.Length == 0)
+		{
+			return;
+		}
+		Dictionary<SerializedTypeBase.Hash128, TypeTree> lookup = subtrees.ToDictionary(tree => tree.ContentHash);
+		foreach (TypeTree tree in types.Select(type => type.OldType).Concat(refTypes.Select(type => type.OldType)).Concat(subtrees))
+		{
+			tree.SharedSubtrees = lookup;
+		}
+	}
 }

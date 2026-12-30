@@ -32,6 +32,9 @@
     <Project Path="AssetRipper/Source/AssetRipper.Yaml/AssetRipper.Yaml.csproj" />
   </Folder>
   <Project Path="RipPatch/RipPatch.csproj" />
+  <!-- ShaderRipper is a ProjectReference of RipPatch outside this list would be
+       built unassigned by solution builds, silently falling back to Debug. -->
+  <Project Path="ShaderRipper/src/ShaderRipper/ShaderRipper.csproj" />
   <Project Path="RipPatch.Tools/RipPatch.Tools.csproj" />
   <Project Path="RipPatch.Tests/RipPatch.Tests.csproj" />
     <!-- 开发期工具：抓 Unity 官方包、生成 UnityPackageCatalog.Generated.cs。

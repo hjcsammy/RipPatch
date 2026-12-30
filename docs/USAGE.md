@@ -26,7 +26,7 @@
 
 **双击仓库根目录的 `启动.cmd`**（或 `Start.cmd`，两个是同一份）。
 
-第一次双击会自动做完：环境检查 → 补装缺失的 .NET 10 SDK → 拉取依赖 → 编译 → 打开界面。
+第一次双击会自动做完：环境检查 → 补装缺失的 .NET 11 SDK → 拉取依赖 → 编译 → 打开界面。
 之后再双击就是直接打开界面，几秒。
 
 出错时窗口不会一闪而过，会停住等你按 Enter，并列出常见原因。
@@ -265,7 +265,7 @@ dotnet test RipPatch.Tests --filter LocalizationTests
 
 ```powershell
 .\tools\arp.ps1 build
-RipPatch\bin\Release\net10.0\RipPatch.exe --web --port 5199 --no-open
+RipPatch\bin\Release\net11.0\RipPatch.exe --web --port 5199 --no-open
 ```
 
 启动后会打印 `WEB_UI_URL=http://127.0.0.1:5199/`，用任意浏览器打开即可。
@@ -367,9 +367,9 @@ RipPatch\bin\Release\net10.0\RipPatch.exe --web --port 5199 --no-open
 
 | 现象 | 原因 | 处理 |
 |---|---|---|
-| `NETSDK1045: 当前 .NET SDK 不支持 net10.0` | 没装 10.0 SDK | `arp.ps1 build` 会自动装 |
+| `NETSDK1045: 当前 .NET SDK 不支持 net11.0` | 没装 11.0 SDK | `arp.ps1 build` 会自动装 |
 | `MSB4068: 无法识别元素 <Solution>` | PATH 上的 `dotnet` 是旧版，`.slnx` 需要 9.0+ | 脚本会自动挑对的；doctor 会打印该用哪个 |
-| `CS1061` / `CS1501`，缺 `DxbcPrograms` | `ShaderRipper/` 是 v1.2.4（太旧） | `arp.ps1 build` 会识别并换成 v1.2.5 |
+| `CS1061` / `CS1501`，缺 `DxbcPrograms` 或 GrabPass/UsePass 字段 | `ShaderRipper/` 是旧版（低于 v1.2.6） | `arp.ps1 build` 会识别并换成 v1.2.6 |
 | `CS0122: 不可访问` | ShaderRipper 的 `InternalsVisibleTo` 没匹配上程序集名 | 确认用的是 `RipPatch` 这个程序集名 |
 | 导出秒失败：`same key has already been added` | 同一个 Sprite 被两张图集纹理引用 | 已由「Sprite 归属」补丁修复；确认用最新版本 |
 | 导出目录被拒绝 | 护栏：桌面 / 盘符根 / 用户目录 | 换一个专用子文件夹 |

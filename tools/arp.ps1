@@ -6,8 +6,8 @@
     一个脚本覆盖从零到可用的全部步骤，每一步都自己判断要不要做，
     所以可以反复执行（幂等）：
 
-      环境检查    .NET 10 SDK / WebView2 / 磁盘空间
-      拉取依赖    AssetRipper 2.0.0、ShaderRipper v1.2.5 两个子模块
+      环境检查    .NET 11 SDK / WebView2 / 磁盘空间
+      拉取依赖    AssetRipper 2.1.0、ShaderRipper v1.2.6 两个子模块
       构建        dotnet restore + build
       发布        dotnet publish（自包含，可挪到别的机器）
       运行        桌面界面 / 命令行导出
@@ -24,8 +24,8 @@
     doctor   只做检查，报告缺什么、怎么补，不修改任何东西
     clean    删除 bin/obj/publish 构建产物
 
-.PARAMETER Input
-    游戏路径。给了 Input + Output 就走命令行导出，不开界面。
+.PARAMETER GamePath
+    游戏路径（别名 -Input）。给了 GamePath + Output 就走命令行导出，不开界面。
 
 .PARAMETER Output
     导出目录。命令行导出时会先清空，脚本不会替你创建父目录以外的任何删除动作。
@@ -52,7 +52,8 @@ param(
     [string]$Command = 'setup',
 
     [Parameter(Position = 1)]
-    [string]$Input,
+    [Alias('Input')]
+    [string]$GamePath,
 
     [Parameter(Position = 2)]
     [string]$Output,
@@ -61,13 +62,14 @@ param(
 
     # 子模块 pin 的版本，和 README 保持一致；改这里之前先改 README。
     #
-    # <para><b>ShaderRipper 必须是 v1.2.5+。</b>补丁的 shader 代码调用
+    # <para><b>ShaderRipper 必须是 v1.2.6+。</b>shader 桥接使用 v1.2.6 新增的
+    # GrabPass/UsePass 字段；补丁的 shader 代码还调用
     # `ShaderDecompiler.Translate(model, includeDxbc)` 并用 `ShaderResult.DxbcPrograms`，
-    # 这两个都是 v1.2.5 才有的；v1.2.4 上会报 CS1061/CS1501。
-    # 注意 ShaderRipper 的 csproj 在 v1.2.5 里仍写 &lt;Version&gt;1.2.4&lt;/Version&gt;，
-    # 所以只能按 tag 判断，别去看程序集版本。</para>
-    [string]$AssetRipperRef = '2.0.0',
-    [string]$ShaderRipperRef = 'v1.2.5',
+    # 这两个从 v1.2.5 才有。旧版上会报 CS1061/CS1501。csproj 的版本号曾经落后于
+    # tag（v1.2.5 里仍写 &lt;Version&gt;1.2.4&lt;/Version&gt;），所以 pin 按 tag 判断，
+    # 不按程序集版本。</para>
+    [string]$AssetRipperRef = '2.1.0',
+    [string]$ShaderRipperRef = 'v1.2.6',
 
     [string]$Configuration = 'Release',
     [string]$Runtime = 'win-x64',
@@ -115,9 +117,8 @@ $script:Submodules = [ordered]@{
         Url = 'https://github.com/StArraySharp/ShaderRipper'
         Ref = $ShaderRipperRef
         Probe = 'src\ShaderRipper\ShaderRipper.csproj'
-        # 版本哨兵：文件里有它才说明目录是这个版本。
-        # ShaderRipper 各 tag 的 <Version> 都写着 1.2.4（连 v1.2.5 也是），
-        # 靠 csproj 的版本号分辨不出新旧，只能认 v1.2.5 才引入的符号。
+        # 版本哨兵：文件里有它才说明目录至少是 v1.2.5（includeDxbc 是那时加入的）。
+        # 精确版本由版本戳里的 Ref 校验。
         Sentinel = 'includeDxbc'
     }
 }
@@ -168,7 +169,7 @@ function Test-Skipped([string]$Name) {
 # ---------------------------------------------------------------- 环境探测
 
 # 所有可能装 dotnet 的位置，按「优先级」排列：用户态安装在前。
-# <para>顺序很重要：PATH 上的 dotnet 可能是机器级的旧版（8.0），而新装的 10.0
+# <para>顺序很重要：PATH 上的 dotnet 可能是机器级的旧版（8.0），而新装的 11.0
 # 在用户目录。.NET 主机只会用「与自身同目录」的 SDK，所以拿错 exe 会直接报
 # MSB4068「无法识别元素 \<Solution\>」（.slnx 需要 9.0+）。</para>
 function Get-DotnetCandidates {
@@ -189,14 +190,14 @@ function Get-DotnetCandidates {
 
 function Get-DotnetCommand {
     <#
-        挑一个带 .NET 10 SDK 的 dotnet.exe；都没有就返回 PATH 上那个（或 null），
+        挑一个带 .NET 11 SDK 的 dotnet.exe；都没有就返回 PATH 上那个（或 null），
         让调用方去走安装流程 / 报错。
     #>
     $fallback = $null
     foreach ($candidate in Get-DotnetCandidates) {
         if (-not $fallback) { $fallback = $candidate }
         $info = Get-DotnetInfo $candidate
-        if ($info.HasNet10Sdk) { return $candidate }
+        if ($info.HasNet11Sdk) { return $candidate }
     }
     return $fallback
 }
@@ -205,34 +206,34 @@ function Get-DotnetInfo([string]$DotnetPath) {
     $result = [ordered]@{
         Path          = $DotnetPath
         Sdks          = @()
-        HasNet10Sdk   = $false
-        Net10SdkVer   = $null
+        HasNet11Sdk   = $false
+        Net11SdkVer   = $null
         Runtimes      = @()
-        HasNet10Ts    = $false
+        HasNet11Ts    = $false
         RuntimeInstalled = $false
     }
     if (-not $DotnetPath) { return [pscustomobject]$result }
 
     try {
         $result.Sdks = @(& $DotnetPath --list-sdks 2>$null | ForEach-Object { ($_ -split '\s+')[0] })
-        $ten = $result.Sdks | Where-Object { $_ -match '^10\.' } | Sort-Object -Descending | Select-Object -First 1
-        if ($ten) { $result.HasNet10Sdk = $true; $result.Net10SdkVer = $ten }
+        $eleven = $result.Sdks | Where-Object { $_ -match '^11\.' } | Sort-Object -Descending | Select-Object -First 1
+        if ($eleven) { $result.HasNet11Sdk = $true; $result.Net11SdkVer = $eleven }
     } catch { }
     try {
         $result.Runtimes = @(& $DotnetPath --list-runtimes 2>$null | ForEach-Object { ($_ -split '\s+')[1] })
-        $result.HasNet10Ts = [bool]($result.Runtimes | Where-Object { $_ -match '^10\.' })
+        $result.HasNet11Ts = [bool]($result.Runtimes | Where-Object { $_ -match '^11\.' })
     } catch { }
     try {
         $idx = Join-Path $env:USERPROFILE '.dotnet\sdk'
         $machine = Join-Path $env:ProgramFiles 'dotnet\sdk'
         $dirs = @($idx, $machine) | Where-Object { Test-Path -LiteralPath $_ } |
             ForEach-Object { Get-ChildItem -LiteralPath $_ -Directory -ErrorAction SilentlyContinue }
-        $tenDir = $dirs | Where-Object { $_.Name -match '^10\.' } | Sort-Object Name -Descending | Select-Object -First 1
-        if ($tenDir) {
-            $result.HasNet10Sdk = $true
+        $elevenDir = $dirs | Where-Object { $_.Name -match '^11\.' } | Sort-Object Name -Descending | Select-Object -First 1
+        if ($elevenDir) {
+            $result.HasNet11Sdk = $true
             # 刚装完、还没重启终端时 `dotnet --list-sdks` 可能读不到（PATH 还是旧的），
             # 用目录名兜底，别让版本号显示成空白。
-            if (-not $result.Net10SdkVer) { $result.Net10SdkVer = $tenDir.Name }
+            if (-not $result.Net11SdkVer) { $result.Net11SdkVer = $elevenDir.Name }
         }
     } catch { }
     return [pscustomobject]$result
@@ -282,7 +283,7 @@ function Invoke-Dotnet {
 
     if ($Description -and -not $Quiet) { Write-Info $Description }
     if (-not $script:Dotnet) {
-        throw '找不到 dotnet。先运行 `arp.ps1 setup` 安装 .NET 10 SDK。'
+        throw '找不到 dotnet。先运行 `arp.ps1 setup` 安装 .NET 11 SDK。'
     }
 
     Push-Location $WorkingDirectory
@@ -311,7 +312,7 @@ function Test-SubmoduleReady([string]$Name) {
     <#
         目录是否「已经是要的那个版本」。只有 Probe 存在还不够：
         版本 pin 变了以后，旧目录一样存在，但编译会因为 API 不匹配而失败
-        （ShaderRipper v1.2.4 vs v1.2.5 就是这样）。所以再加两道检查：
+        （ShaderRipper v1.2.5 vs v1.2.6 就是这样）。所以再加两道检查：
         版本戳里记的 Ref、以及 Sentinel 符号是否真的在新源码里。
     #>
     $meta = $script:Submodules[$Name]
@@ -342,7 +343,7 @@ function Test-SubmoduleReady([string]$Name) {
         $probeFile = Join-Path $dir $meta.Probe
         $content = Get-Content -LiteralPath $probeFile -Raw -ErrorAction SilentlyContinue
         if ($content -notmatch [regex]::Escape($meta.Sentinel)) {
-            # csproj 里没有哨兵，再看源码：v1.2.5 把 includeDxbc 加在 ShaderDecompiler 里。
+            # csproj 里没有哨兵，再看源码：v1.2.5 起 includeDxbc 在 ShaderDecompiler 里。
             $src = Join-Path $dir 'src\ShaderRipper\ShaderDecompiler.cs'
             if (-not (Test-Path -LiteralPath $src)) { return $false }
             $text = Get-Content -LiteralPath $src -Raw -ErrorAction SilentlyContinue
@@ -490,7 +491,7 @@ function Get-DotnetSdkDownloadUrl {
         <para>为什么不用 dotnet-install.ps1：那条路在慢网络上会长时间零输出，
         用户以为卡死了。自己下 zip 就能报进度、失败也能说清楚是哪一步。</para>
     #>
-    param([string]$Channel = '10.0')
+    param([string]$Channel = '11.0')
 
     try {
         $indexUrl = "https://dotnetcli.blob.core.windows.net/dotnet/Sdk/$Channel/latest.version"
@@ -511,10 +512,10 @@ function Get-DotnetSdkDownloadUrl {
     # 退路：解析 releases.json（字段名随版本变动，做宽松匹配）。
     $index = (Invoke-WebRequest -Uri "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/$Channel/releases.json" -UseBasicParsing -TimeoutSec 60).Content | ConvertFrom-Json
     $release = $index.releases | Select-Object -First 1
-    if (-not $release) { throw "取不到 .NET $Channel 的发布信息，请手动安装：https://dotnet.microsoft.com/download/dotnet/10.0" }
+    if (-not $release) { throw "取不到 .NET $Channel 的发布信息，请手动安装：https://dotnet.microsoft.com/download/dotnet/11.0" }
     $sdk = $release.sdk
     $file = $sdk.files | Where-Object { $_.rid -eq 'win-x64' -and $_.name -like 'dotnet-sdk-*win-x64.zip' } | Select-Object -First 1
-    if (-not $file) { throw "取不到 win-x64 SDK 的下载地址，请手动安装：https://dotnet.microsoft.com/download/dotnet/10.0" }
+    if (-not $file) { throw "取不到 win-x64 SDK 的下载地址，请手动安装：https://dotnet.microsoft.com/download/dotnet/11.0" }
     return @{ Version = $sdk.version; Urls = @($file.url) }
 }
 
@@ -617,10 +618,10 @@ function Get-FileWithProgress {
 
 function Install-DotnetSdk {
     <#
-        .NET 10 SDK 装到用户目录（%USERPROFILE%\.dotnet），不需要管理员权限。
+        .NET 11 SDK 装到用户目录（%USERPROFILE%\.dotnet），不需要管理员权限。
         走 zip 解压而不是官方 dotnet-install.ps1：能报进度、能续传、出错能定位。
     #>
-    param([string]$Channel = '10.0')
+    param([string]$Channel = '11.0')
 
     $installDir = Join-Path $env:USERPROFILE '.dotnet'
     Write-Info "查询 .NET SDK $Channel 的最新版本 ..."
@@ -655,8 +656,8 @@ function Install-DotnetSdk {
     } catch {
         throw @"
 安装 .NET SDK 失败：$($_.Exception.Message)
-  手动方案：从 https://dotnet.microsoft.com/download/dotnet/10.0 下载
-            「SDK 10.x · Windows x64 · Installer」，双击安装即可。
+  手动方案：从 https://dotnet.microsoft.com/download/dotnet/11.0 下载
+            「SDK 11.x · Windows x64 · Installer」，双击安装即可。
 "@
     } finally {
         Remove-Item -LiteralPath $extract -Recurse -Force -ErrorAction SilentlyContinue
@@ -698,7 +699,7 @@ function Invoke-Doctor {
     } else {
         Write-Ok "$([Environment]::OSVersion.VersionString) / $([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)"
         if ([Environment]::OSVersion.Version.Major -lt 10) {
-            Write-Fail '需要 Windows 10 1703 及以上（.NET 10 的下限）'
+            Write-Fail '需要 Windows 10 1703 及以上（.NET 11 的下限）'
             $ok = $false
         }
     }
@@ -707,22 +708,22 @@ function Invoke-Doctor {
     Write-Step '.NET SDK'
     $dotnetPath = Get-DotnetCommand
     if (-not $dotnetPath) {
-        Write-Fail '没找到 dotnet。运行 `arp.ps1 setup` 自动安装，或手动装 .NET 10 SDK。'
+        Write-Fail '没找到 dotnet。运行 `arp.ps1 setup` 自动安装，或手动装 .NET 11 SDK。'
         $ok = $false
         $script:Dotnet = $null
     } else {
         $info = Get-DotnetInfo $dotnetPath
         Write-Info $dotnetPath
-        if ($info.HasNet10Sdk) {
-            Write-Ok "SDK $($info.Net10SdkVer)（满足 net10.0）"
+        if ($info.HasNet11Sdk) {
+            Write-Ok "SDK $($info.Net11SdkVer)（满足 net11.0）"
             # 特意提醒：PATH 上的旧版 dotnet 会让 .slnx 报 MSB4068，是最容易踩的坑。
             $onPath = Get-Command dotnet -ErrorAction SilentlyContinue
             if ($onPath -and $onPath.Source -ne $dotnetPath) {
-                Write-Info "注意：PATH 上的 dotnet 是 $($onPath.Source)，它是旧版；脚本会用上面这个 10.0 来构建。"
+                Write-Info "注意：PATH 上的 dotnet 是 $($onPath.Source)，它是旧版；脚本会用上面这个 11.0 来构建。"
             }
         } else {
             $list = if ($info.Sdks.Count) { $info.Sdks -join ', ' } else { '无' }
-            Write-Fail "没有 .NET 10 SDK（已装：$list）。`arp.ps1 setup` 可以自动补装。"
+            Write-Fail "没有 .NET 11 SDK（已装：$list）。`arp.ps1 setup` 可以自动补装。"
             $ok = $false
         }
         $script:Dotnet = $dotnetPath
@@ -787,24 +788,24 @@ function Invoke-Restore {
 }
 
 function Ensure-DotnetForBuild {
-    # 每次都重新探测：用户可能刚装了 10.0，而缓存里还是旧路径。
+    # 每次都重新探测：用户可能刚装了 11.0，而缓存里还是旧路径。
     $script:Dotnet = Get-DotnetCommand
     if ($script:Dotnet) {
         $info = Get-DotnetInfo $script:Dotnet
-        if ($info.HasNet10Sdk) { return }
+        if ($info.HasNet11Sdk) { return }
     }
 
     if (Test-Skipped 'sdk') {
-        throw '缺少 .NET 10 SDK，且指定了 -Skip sdk。请手动安装：https://dotnet.microsoft.com/download/dotnet/10.0'
+        throw '缺少 .NET 11 SDK，且指定了 -Skip sdk。请手动安装：https://dotnet.microsoft.com/download/dotnet/11.0'
     }
 
-    Write-Step '.NET 10 SDK 缺失，自动安装'
+    Write-Step '.NET 11 SDK 缺失，自动安装'
     $script:Dotnet = Install-DotnetSdk
     $info = Get-DotnetInfo $script:Dotnet
-    if (-not $info.HasNet10Sdk) {
-        throw "安装后仍未发现 .NET 10 SDK（$($script:Dotnet)）。"
+    if (-not $info.HasNet11Sdk) {
+        throw "安装后仍未发现 .NET 11 SDK（$($script:Dotnet)）。"
     }
-    Write-Ok "SDK $($info.Net10SdkVer) 就绪"
+    Write-Ok "SDK $($info.Net11SdkVer) 就绪"
 }
 
 function Invoke-Build {
@@ -827,7 +828,7 @@ function Invoke-Build {
     $sw.Stop()
     Assert-DotnetOk $code 'dotnet build'
 
-    $exe = Join-Path $script:RepoRoot "RipPatch\bin\$Configuration\net10.0\RipPatch.exe"
+    $exe = Join-Path $script:RepoRoot "RipPatch\bin\$Configuration\net11.0\RipPatch.exe"
     if (-not (Test-Path -LiteralPath $exe)) {
         throw "构建成功但找不到产物：$exe"
     }
@@ -890,8 +891,10 @@ function Clear-PublishDirectory {
 
     $tempDir = Join-Path $Directory 'temp'
     if (Test-Path -LiteralPath $tempDir) {
-        $tempMb = [math]::Round(((Get-ChildItem -LiteralPath $tempDir -Recurse -File -EA SilentlyContinue |
-            Measure-Object Length -Sum).Sum / 1MB), 1)
+        $tempFiles = @(Get-ChildItem -LiteralPath $tempDir -Recurse -File -EA SilentlyContinue)
+        $tempMb = if ($tempFiles.Count -gt 0) {
+            [math]::Round((($tempFiles | Measure-Object Length -Sum).Sum / 1MB), 1)
+        } else { 0 }
         Remove-Item -LiteralPath $tempDir -Recurse -Force -EA SilentlyContinue
         Write-Info "已清理运行残留 temp\（$tempMb MB）"
     }
@@ -1024,7 +1027,7 @@ function Invoke-Package {
 }
 
 function Invoke-Run {
-    $exe = Join-Path $script:RepoRoot "RipPatch\bin\$Configuration\net10.0\RipPatch.exe"
+    $exe = Join-Path $script:RepoRoot "RipPatch\bin\$Configuration\net11.0\RipPatch.exe"
     if (-not (Test-Path -LiteralPath $exe) -or $Force) {
         Write-Info $(if ($Force) { '-Force：重新构建' } else { '尚未构建，先构建一次' })
         Invoke-Build | Out-Null
@@ -1036,18 +1039,18 @@ function Invoke-Run {
 
     $argList = @()
     $mode = '桌面界面'
-    if ($Input) {
+    if ($GamePath) {
         if (-not $Output) {
             throw '给了游戏路径但没给输出路径。用法：arp.ps1 run <游戏> <输出>'
         }
-        $argList += $Input, $Output
+        $argList += $GamePath, $Output
         $mode = "命令行导出 → $Output"
         if ($Only) { $argList += '--only', $Only }
     } elseif ($Only) {
         throw '-Only 会和 0 个输入路径冲突：--only 只用于命令行导出，需要同时给 <游戏> <输出>。'
     }
 
-    if (-not $Input -and -not (Get-WebView2Version)) {
+    if (-not $GamePath -and -not (Get-WebView2Version)) {
         Write-Warn '没有 WebView2，窗口会降级到浏览器。'
     }
 
@@ -1055,6 +1058,13 @@ function Invoke-Run {
     Write-Info "exe  : $exe"
     if ($argList.Count) { Write-Info ("参数 : " + ($argList -join ' ')) }
     Write-Host ''
+
+    # apphost 不会自动发现 %USERPROFILE%\.dotnet 里解压安装的运行时；
+    # bin\Release 是框架依赖产物，启动前把 DOTNET_ROOT 指到选中 dotnet 的根目录。
+    if (-not $env:DOTNET_ROOT) {
+        $runDotnet = if ($script:Dotnet) { $script:Dotnet } else { Get-DotnetCommand }
+        if ($runDotnet) { $env:DOTNET_ROOT = Split-Path -Parent $runDotnet }
+    }
 
     Push-Location (Split-Path -Parent $exe)
     try {
@@ -1090,7 +1100,7 @@ function Invoke-Clean {
 }
 
 function Invoke-Setup {
-    Write-Banner ("RipPatch 一键构建  ·  .NET 10 / {0}" -f [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)
+    Write-Banner ("RipPatch 一键构建  ·  .NET 11 / {0}" -f [System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)
     Write-Info "仓库: $script:RepoRoot"
 
     Write-Step '环境检查'
@@ -1099,10 +1109,10 @@ function Invoke-Setup {
     $hasSdk = $false
     if ($dotnetPath) {
         $info = Get-DotnetInfo $dotnetPath
-        $hasSdk = $info.HasNet10Sdk
-        if ($hasSdk) { Write-Ok ".NET SDK $($info.Net10SdkVer)" }
+        $hasSdk = $info.HasNet11Sdk
+        if ($hasSdk) { Write-Ok ".NET SDK $($info.Net11SdkVer)" }
     }
-    if (-not $hasSdk) { Write-Warn '.NET 10 SDK 未安装，稍后自动补装' }
+    if (-not $hasSdk) { Write-Warn '.NET 11 SDK 未安装，稍后自动补装' }
     $wv2 = Get-WebView2Version
     if ($wv2) { Write-Ok "WebView2 $wv2" } else { Write-Warn 'WebView2 未安装，桌面窗口将降级到浏览器（不影响命令行导出）' }
 
@@ -1126,7 +1136,7 @@ function Invoke-Setup {
     $sw.Stop()
     Assert-DotnetOk $code 'dotnet build'
 
-    $exe = Join-Path $script:RepoRoot "RipPatch\bin\$Configuration\net10.0\RipPatch.exe"
+    $exe = Join-Path $script:RepoRoot "RipPatch\bin\$Configuration\net11.0\RipPatch.exe"
     if (-not (Test-Path -LiteralPath $exe)) { throw "找不到产物 $exe" }
     $script:BuiltExe = $exe
     Write-Ok ("{0}（{1:N0}s）" -f $exe, $sw.Elapsed.TotalSeconds)
@@ -1135,7 +1145,7 @@ function Invoke-Setup {
     Write-Host @"
   桌面界面    .\tools\arp.ps1 run
              或直接双击（保持下面目录里的相对结构）：
-             $("RipPatch\bin\$Configuration\net10.0\RipPatch.exe")
+             $("RipPatch\bin\$Configuration\net11.0\RipPatch.exe")
 
   命令行导出  .\tools\arp.ps1 run "D:\Game" "D:\Export"
   可分发发布  .\tools\arp.ps1 publish     →  publish\RipPatch-win-x64\
@@ -1156,7 +1166,7 @@ RipPatch 一键工具
 
 命令：
   setup     环境检查 + 拉子模块 + 构建（默认）
-  build     只构建（自动补装 .NET 10 SDK、拉子模块）
+  build     只构建（自动补装 .NET 11 SDK、拉子模块）
   restore   只拉子模块 + NuGet 还原
   publish   发布自包含目录到 publish\RipPatch-win-x64\
   package   发布并打成可分发的 zip（解压即用）
@@ -1184,7 +1194,7 @@ try {
         'setup' {
             Invoke-Setup
             # setup 之后顺手打开界面：用户的直觉是「跑一下就能用」。
-            if (-not $Input) { Invoke-Run }
+            if (-not $GamePath) { Invoke-Run }
             exit 0
         }
         'build' { Invoke-Build; exit 0 }

@@ -182,23 +182,23 @@ game may need recalibration.
 > is a PowerShell script, and both the publish output and ShaderRipper's embedded native
 > libraries are `win-x64`. macOS support is in progress.
 
-Requires the **.NET 10 SDK**. Two dependencies are vendored in-tree; `tools/arp.ps1` pins their versions:
+Requires the **.NET 11 SDK**. Two dependencies are vendored in-tree; `tools/arp.ps1` pins their versions:
 
 | Directory | Contents | Version |
 |---|---|---|
-| `AssetRipper/` | Upstream core | `2.0.0` |
-| `ShaderRipper/` | Shader decompiler | tag `v1.2.5` |
+| `AssetRipper/` | Upstream core | `2.1.0` |
+| `ShaderRipper/` | Shader decompiler | tag `v1.2.6` |
 
 ```powershell
 .\tools\arp.ps1 build      # install the SDK if needed, fetch deps, compile
 .\tools\arp.ps1 publish    # publish to publish/RipPatch-win-x64/
 .\tools\arp.ps1 package    # publish + zip (~107 MB, unzip and run)
-dotnet test RipPatch.slnx  # 198 tests
+dotnet test RipPatch.slnx  # 204 tests
 ```
 
-> ShaderRipper must be **v1.2.5+**: this project calls `Translate(model, includeDxbc)` and reads
-> `DxbcPrograms`, which does not compile on v1.2.4. Note that v1.2.5 still declares `1.2.4`
-> in its `csproj` — only the tag is trustworthy.
+> ShaderRipper must be **v1.2.6+**: the shader bridge uses the GrabPass/UsePass fields added
+> in v1.2.6, and the patches call `Translate(model, includeDxbc)` / read `DxbcPrograms`
+> (both added in v1.2.5, absent from v1.2.4). The vendored snapshot is pinned to tag `v1.2.6`.
 
 ### Structure and how patches are declared
 

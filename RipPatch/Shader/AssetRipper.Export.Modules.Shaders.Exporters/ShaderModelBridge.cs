@@ -258,7 +258,13 @@ internal static class ShaderModelBridge
 
             foreach (var p in ss.Passes)
             {
-                var pass = new ShaderPass { Name = p.Name ?? "" };
+                var pass = new ShaderPass
+                {
+                    Name = p.Name ?? "",
+                    Kind = (ShaderPassKind)p.Type,
+                    GrabTextureName = p.TextureName.ToString() ?? "",
+                    UsePassName = p.UseName.ToString() ?? "",
+                };
                 ReadTags(p.Tags, pass.Tags);
                 ReadNameIndices(p, pass);
                 ReadState(p, pass, model.Name);

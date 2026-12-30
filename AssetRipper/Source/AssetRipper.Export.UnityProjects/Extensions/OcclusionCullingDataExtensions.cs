@@ -80,9 +80,13 @@ internal static class OcclusionCullingDataExtensions
 			}
 		}
 
-		int maxRenderer = occlusionCullingData.Scenes.Max(j => j.IndexRenderers + j.SizeRenderers);
+		int maxRenderer = occlusionCullingData.Scenes.Count == 0
+			? 0
+			: occlusionCullingData.Scenes.Max(j => j.IndexRenderers + j.SizeRenderers);
 		occlusionCullingData.StaticRenderers.InitializeList(maxRenderer);
-		int maxPortal = occlusionCullingData.Scenes.Max(j => j.IndexPortals + j.SizePortals);
+		int maxPortal = occlusionCullingData.Scenes.Count == 0
+			? 0
+			: occlusionCullingData.Scenes.Max(j => j.IndexPortals + j.SizePortals);
 		occlusionCullingData.Portals.InitializeList(maxPortal);
 
 		foreach (IOcclusionCullingSettings cullingSetting in cullingSettings)
@@ -121,7 +125,7 @@ internal static class OcclusionCullingDataExtensions
 			occlusionCullingData.StaticRenderers[scene.IndexRenderers + i].SetObjectID(container, renderer);
 		}
 
-		PPtrAccessList<PPtr_OcclusionPortal_5_5, IOcclusionPortal> portals = cullingSetting.PortalsP;
+		PPtrAccessList<PPtr_OcclusionPortal_5_5_0_b6, IOcclusionPortal> portals = cullingSetting.PortalsP;
 		for (int i = 0; i < portals.Count; i++)
 		{
 			IOcclusionPortal? portal = portals[i];

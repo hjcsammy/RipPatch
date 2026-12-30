@@ -171,23 +171,23 @@ Sprite 的像素化沿用 AssetStudioMod 的那一套，而不是上游「把 `m
 > 构建与发布流程目前只面向 **Windows（`win-x64`）**：`tools/arp.ps1` 是 PowerShell 脚本，
 > 发布产物与 ShaderRipper 内置的原生库都是 `win-x64` 的。macOS 适配中。
 
-需要 **.NET 10 SDK**。两个依赖以子模块引入，版本由 `tools/arp.ps1` 自动锁定：
+需要 **.NET 11 SDK**。两个依赖以子模块引入，版本由 `tools/arp.ps1` 自动锁定：
 
 | 目录 | 内容 | 版本 |
 |---|---|---|
-| `AssetRipper/` | 上游本体 | `2.0.0` |
-| `ShaderRipper/` | shader 反编译器 | tag `v1.2.5` |
+| `AssetRipper/` | 上游本体 | `2.1.0` |
+| `ShaderRipper/` | shader 反编译器 | tag `v1.2.6` |
 
 ```powershell
 .\tools\arp.ps1 build      # 自动补 SDK、拉依赖、编译
 .\tools\arp.ps1 publish    # 发布到 publish/RipPatch-win-x64/
 .\tools\arp.ps1 package    # 发布 + 打包 zip（约 107 MB，解压即用）
-dotnet test RipPatch.slnx  # 198 个测试
+dotnet test RipPatch.slnx  # 204 个测试
 ```
 
-> ShaderRipper 必须是 **v1.2.5+**：本项目调用 `Translate(model, includeDxbc)` 并读
-> `DxbcPrograms`，v1.2.4 编译不过。注意它在 v1.2.5 里 `csproj` 仍写着 `1.2.4`，
-> 判断版本只能看 tag。
+> ShaderRipper 必须是 **v1.2.6+**：shader 桥接使用了 v1.2.6 新增的 GrabPass/UsePass
+> 字段；补丁还调用 `Translate(model, includeDxbc)` 并读 `DxbcPrograms`（v1.2.5 引入，
+> v1.2.4 编译不过）。随仓库固定的版本是 tag `v1.2.6`。
 
 ### 结构与补丁写法
 

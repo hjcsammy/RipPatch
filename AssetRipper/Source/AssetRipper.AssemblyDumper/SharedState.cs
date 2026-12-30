@@ -69,7 +69,7 @@ internal sealed class SharedState : AssemblyBuilder
 		UnityVersion[] sourceVersions,
 		Dictionary<int, VersionedList<UniversalClass>> classes,
 		byte[] tpkData)
-		: base(AssemblyName, new Version(0, 0, 0, 0), KnownCorLibs.SystemRuntime_v10_0_0_0)
+		: base(AssemblyName, new Version(0, 0, 0, 0), KnownCorLibs.SystemRuntime_v11_0_0_0)
 	{
 		SourceVersions = sourceVersions;
 		ClassInformation = classes;
@@ -104,7 +104,7 @@ internal sealed class SharedState : AssemblyBuilder
 		byte[] tpkData)
 	{
 		_instance = new SharedState(sourceVersions, classes, tpkData);
-		_instance.AddTargetFrameworkAttribute(".NET 10.0");
+		_instance.AddTargetFrameworkAttribute(".NET 11.0");
 		File.WriteAllBytes("processed.tpk", tpkData);
 	}
 
@@ -135,7 +135,7 @@ internal sealed class SharedState : AssemblyBuilder
 	private void AddSystemReferenceModule(string name)
 	{
 		string fileName = $"{name}.dll";
-		byte[] imageData = Basic.Reference.Assemblies.Net100.ReferenceInfos.AllValues.First(t => t.FileName == fileName).ImageBytes;
+		byte[] imageData = Basic.Reference.Assemblies.Net110.ReferenceInfos.AllValues.First(t => t.FileName == fileName).ImageBytes;
 		AssemblyDefinition assembly = AssemblyDefinition.FromBytes(imageData, createRuntimeContext: false);
 		RuntimeContext.AddAssembly(assembly);
 		Importer.AddReferenceModule(assembly.ManifestModule!);
