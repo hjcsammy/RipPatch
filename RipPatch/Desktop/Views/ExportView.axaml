@@ -1,0 +1,96 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="RipPatch.Desktop.Views.ExportView">
+  <ScrollViewer>
+    <StackPanel Margin="32,24,32,32" Spacing="16" MaxWidth="1080" HorizontalAlignment="Left">
+      <StackPanel Spacing="4">
+        <TextBlock x:Name="ExportTitleText" Text="导出工程" Classes="h1" />
+        <TextBlock x:Name="ExportLeadText" Text="把当前已载入的资源导出为 Unity 可打开的项目，或仅导出零散资源文件。" Classes="muted" FontSize="14" TextWrapping="Wrap" />
+      </StackPanel>
+
+      <Border Classes="card">
+        <StackPanel Spacing="14">
+          <StackPanel Spacing="6">
+            <TextBlock Text="导出成什么" FontWeight="SemiBold" />
+            <StackPanel Orientation="Horizontal" Spacing="28">
+              <RadioButton x:Name="ModeProjectRadio" GroupName="ExportMode" Content="Unity 工程" IsChecked="True" />
+              <RadioButton x:Name="ModeRawRadio" GroupName="ExportMode" Content="纯资源文件" />
+            </StackPanel>
+            <TextBlock x:Name="ModeHint" Text="带 Assets / ProjectSettings / Packages，可以用 Unity 打开继续改" Classes="muted" TextWrapping="Wrap" />
+          </StackPanel>
+
+          <StackPanel Spacing="6">
+            <TextBlock Text="输出目录" FontWeight="SemiBold" />
+            <Grid ColumnDefinitions="*,Auto,Auto">
+              <TextBox x:Name="OutputBox" PlaceholderText="例如 D:\Exports\MyGame" />
+              <Button Grid.Column="1" x:Name="PickOutputButton" Content="选择文件夹" Classes="ghost" Margin="8,0,0,0" />
+              <Button Grid.Column="2" x:Name="OpenOutputButton" Content="打开输出目录" Classes="ghost" Margin="8,0,0,0" />
+            </Grid>
+            <TextBlock x:Name="OutputErrorText" IsVisible="False" Foreground="{DynamicResource RpRed}" FontSize="12" TextWrapping="Wrap" />
+          </StackPanel>
+
+          <StackPanel Spacing="6">
+            <DockPanel>
+              <TextBlock Text="导出内容筛选" FontWeight="SemiBold" />
+              <Button DockPanel.Dock="Right" x:Name="ClearOnlyButton" Content="清空" Classes="small ghost" />
+            </DockPanel>
+            <TextBox x:Name="OnlyBox" PlaceholderText="例如 Sprite,Texture2D 或 Sprite*" />
+            <TextBlock x:Name="OnlyHint" Text="留空导出全部。点下面的类型可快速添加；多个用逗号分隔，支持 * 通配。依赖会自动带上。" Classes="muted" TextWrapping="Wrap" />
+            <WrapPanel x:Name="QuickChipPanel" />
+          </StackPanel>
+
+          <StackPanel Spacing="8">
+            <CheckBox x:Name="CreateSubfolderCheck" Content="在输出目录下创建时间戳子文件夹" />
+            <CheckBox x:Name="StrictCheck" Content="只保留匹配的类型，不跟依赖（引用会断，适合快速查看）" />
+          </StackPanel>
+
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <Button x:Name="StartButton" Content="开始导出" Classes="cta" />
+            <TextBlock x:Name="StatusText" Text="尚未开始" Classes="muted" VerticalAlignment="Center" TextWrapping="Wrap" MaxWidth="640" />
+          </StackPanel>
+          <ProgressBar x:Name="Progress" Minimum="0" Maximum="100" Height="6" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <TextBlock Text="按岗位导出" Classes="h2" />
+          <TextBlock Text="点一下就把下面「导出内容筛选」填好；填完还能继续改，不会锁死。" Classes="muted" TextWrapping="Wrap" />
+          <WrapPanel x:Name="PresetsHost" />
+        </StackPanel>
+      </Border>
+
+      <Border x:Name="HealthCard" Classes="card">
+        <StackPanel Spacing="10">
+          <DockPanel>
+            <StackPanel Spacing="4">
+              <TextBlock Text="工程健康检查" Classes="h2" />
+              <TextBlock Text="导出前快速检查脚本、材质与引用；检查 Shader 会实际反编译材质用到的 Shader，稍慢。" Classes="muted" TextWrapping="Wrap" />
+            </StackPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Top">
+              <Button x:Name="HealthButton" Content="快速检查" Classes="ghost" />
+              <Button x:Name="HealthShadersButton" Content="检查 Shader" Classes="ghost" />
+              <Button x:Name="CloseHealthButton" Content="关闭" Classes="ghost small" />
+            </StackPanel>
+          </DockPanel>
+          <TextBlock x:Name="HealthText" Text="尚未检查。" Classes="muted" TextWrapping="Wrap" LineHeight="21" />
+          <StackPanel x:Name="HealthIssuesHost" Spacing="4" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="10">
+          <TextBlock Text="导出结果" Classes="h2" />
+          <SelectableTextBlock x:Name="SummaryText" Text="导出完成后，这里会显示资源统计与诊断信息。" Classes="muted" TextWrapping="Wrap" FontSize="14" LineHeight="22" />
+        </StackPanel>
+      </Border>
+
+      <Border Classes="card">
+        <StackPanel Spacing="6">
+          <TextBlock Text="提示" Classes="h2" />
+          <TextBlock Text="目标目录会被清理后重新写入。不要选择已存在且需要保留的文件夹。导出时间取决于资源数量，首次导出通常需要数分钟。" Classes="muted" TextWrapping="Wrap" />
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

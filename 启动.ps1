@@ -29,6 +29,10 @@
     本机测试最新代码：忽略 publish\ 里的旧自包含包，先重新编译，再启动 bin\Release。
     改完代码想立刻看到效果时用这个；平时双击启动不需要它。
 
+.PARAMETER Background
+    隐藏启动（启动.cmd 无参数双击时使用）：不保留控制台窗口；
+    需要构建时会提示，出错时用对话框显示原因。
+
 .EXAMPLE
     双击运行 → 打开界面
 
@@ -47,7 +51,8 @@ param(
     [string]$Only,
     [switch]$Force,
     [switch]$NoBuild,
-    [switch]$Dev
+    [switch]$Dev,
+    [switch]$Background
 )
 
 $ErrorActionPreference = 'Stop'
@@ -59,6 +64,12 @@ $arp = Join-Path $root 'tools\arp.ps1'
 
 function Say($text, $color = 'Gray') {
     if ($color -eq 'Gray') { Write-Host $text } else { Write-Host $text -ForegroundColor $color }
+}
+
+function Show-BackgroundNotice([string]$text) {
+    if (-not $Background) { return }
+    Add-Type -AssemblyName System.Windows.Forms
+    [System.Windows.Forms.MessageBox]::Show($text, 'RipPatch', 'OK', 'Information') | Out-Null
 }
 
 # ---------------------------------------------------------------- 找可执行文件
@@ -110,15 +121,15 @@ $sourceScans = @(
     @{ Dir = 'RipPatch\Patching';      Filter = '*.cs'; Recurse = $true },
     @{ Dir = 'RipPatch\Sprites';       Filter = '*.cs'; Recurse = $true },
     @{ Dir = 'RipPatch\Shader';        Filter = '*.cs'; Recurse = $true },
-    @{ Dir = 'RipPatch\WebUi';         Filter = '*.cs'; Recurse = $true },
+    @{ Dir = 'RipPatch\Desktop';       Filter = '*.cs'; Recurse = $true },
+    @{ Dir = 'RipPatch\Desktop';       Filter = '*.axaml'; Recurse = $true },
     @{ Dir = 'RipPatch';               Filter = '*.cs'; Recurse = $false },
-    @{ Dir = 'RipPatch';               Filter = '*.csproj'; Recurse = $false },
-    @{ Dir = 'RipPatch\WebUi\wwwroot'; Filter = '*';   Recurse = $true }
+    @{ Dir = 'RipPatch';               Filter = '*.csproj'; Recurse = $false }
 )
 
 # 排除的目录：编译中间产物、依赖库。Plugins 是 Unity 编辑器脚本，
 # 不参与编译、但会原样复制到输出，改了它不该触发 C# 编译（那会白等几十秒）。
-$excludedPattern = '\\(bin|obj)\\|\\Plugins\\|\\lib\\fluent\.js$'
+$excludedPattern = '\\(bin|obj)\\|\\Plugins\\'
 
 function Get-NewestSourceTime {
     $newest = [datetime]::MinValue
@@ -134,32 +145,18 @@ function Get-NewestSourceTime {
     return $newest
 }
 
-# 产物是否比源码旧。exe 和 wwwroot 分开比：前端资源是「复制」出去的，
-# 只重建 .cs 不会更新它们，所以两边都要看。
+# 产物是否比源码旧（只比较 exe 的时间）。
 function Test-BuildStale([string]$exe) {
     if (-not (Test-Path -LiteralPath $exe)) { return $true }
 
     $newestSource = Get-NewestSourceTime
     if ($newestSource -eq [datetime]::MinValue) { return $false }
 
-    $exeTime = (Get-Item -LiteralPath $exe).LastWriteTime
-    if ($newestSource -gt $exeTime) { return $true }
-
-    # 前端：拿输出目录里复制过去的那份 wwwroot 跟源码比。
-    $exeDir = Split-Path -Parent $exe
-    $copiedIndex = Join-Path $exeDir 'wwwroot\index.html'
-    if (-not (Test-Path -LiteralPath $copiedIndex)) { return $true }
-    $sourceIndex = Join-Path $root 'RipPatch\WebUi\wwwroot\index.html'
-    if (Test-Path -LiteralPath $sourceIndex) {
-        if ((Get-Item -LiteralPath $sourceIndex).LastWriteTime -gt (Get-Item -LiteralPath $copiedIndex).LastWriteTime) {
-            return $true
-        }
-    }
-    return $false
+    return $newestSource -gt (Get-Item -LiteralPath $exe).LastWriteTime
 }
 
 # 只要 bin\Release 里没有程序、或者程序比源码旧，就编译一次。
-# 用 arp.ps1 build：它会顺带把 wwwroot 等前端资源复制到输出目录。
+# 用 arp.ps1 build：它会顺带把 Desktop 视图等资源复制到输出目录。
 function Ensure-BuildUpToDate {
     $needBuild = (-not (Test-Path -LiteralPath $builtExe)) -or (Test-BuildStale $builtExe)
     if (-not $needBuild) {
@@ -169,6 +166,7 @@ function Ensure-BuildUpToDate {
         throw "找不到 $arp。启动器必须放在仓库根目录（和 tools\ 同级）。"
     }
 
+    Show-BackgroundNotice '正在准备 RipPatch（首次启动或检测到代码更新），可能需要几分钟。完成后会自动打开窗口。'
     Say '检测到源码比上次编译新，正在重新编译（只编译不发布，通常几十秒）...' 'Cyan'
     Say '改过的东西会自动带上，不用手动跑任何命令。' 'DarkGray'
     Say ''
@@ -198,8 +196,9 @@ function Build-Dev {
     if (-not (Test-Path -LiteralPath $arp)) {
         throw "找不到 $arp。启动器必须放在仓库根目录（和 tools\ 同级）。"
     }
+    Show-BackgroundNotice '正在编译 RipPatch，完成后会自动打开窗口。'
     Say '编译当前代码（Release）...' 'Cyan'
-    Say '前端文件会随构建一起复制到 bin\Release\net11.0\wwwroot，改完界面也能立刻看到。' 'DarkGray'
+    Say 'Avalonia 视图资源会随构建复制到 bin\Release\net11.0，改完界面也能立刻看到。' 'DarkGray'
     Say ''
 
     $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $arp, 'build', '-Configuration', 'Release')
@@ -218,6 +217,7 @@ function Build-IfNeeded {
     if (-not (Test-Path -LiteralPath $arp)) {
         throw "找不到 $arp。启动器必须放在仓库根目录（和 tools\ 同级）。"
     }
+    Show-BackgroundNotice '正在准备 RipPatch（首次启动或检测到代码更新），可能需要几分钟。完成后会自动打开窗口。'
     if ($Force) {
         Say '按 -Force 重新发布 ...' 'Cyan'
     } else {
@@ -270,8 +270,22 @@ function Start-App([string]$exe) {
         }
     }
 
-    # 工作目录设成程序所在目录：设置文件、日志都写在它旁边。
-    Push-Location (Split-Path -Parent $exe)
+    $exeDir = Split-Path -Parent $exe
+
+    if (-not $GamePath) {
+        # Detach the desktop app from this launcher so the console can close
+        # immediately. The app keeps its own directory as working directory
+        # so settings and logs still land next to the binary.
+        $proc = Start-Process -FilePath $exe -WorkingDirectory $exeDir -PassThru
+        Start-Sleep -Milliseconds 1500
+        if ($proc.HasExited -and $proc.ExitCode -ne 0) {
+            throw "程序异常退出（退出码 $($proc.ExitCode)）。日志：$(Join-Path $exeDir 'RipPatch.Headless.log')"
+        }
+        return
+    }
+
+    # CLI export stays synchronous so stdout remains attached.
+    Push-Location $exeDir
     try {
         & $exe @argList
         $code = $LASTEXITCODE
@@ -356,11 +370,17 @@ catch {
     Say ''
     Say '常见情况：' 'Gray'
     Say '  · 没装 .NET 11 SDK      → 重跑一次，启动器会自动装' 'Gray'
-    Say '  · 缺 WebView2           → 装 Edge WebView2 运行时，或改用浏览器模式' 'Gray'
+    Say '  · 发布包不完整或 .NET 11 缺失 → 重跑启动器，或重新解压完整的发布包' 'Gray'
     Say '  · 网络访问不了 GitHub   → 检查代理' 'Gray'
     Say ''
-    # 双击运行时窗口会立刻关掉，所以停住等用户按一下。
-    if ($Host.Name -eq 'ConsoleHost') {
+    if ($Background) {
+        try {
+            Add-Type -AssemblyName System.Windows.Forms
+            [System.Windows.Forms.MessageBox]::Show(
+                "RipPatch 启动失败：`n`n$($_.Exception.Message)`n`n请查看程序目录里的 RipPatch.Headless.log。",
+                'RipPatch', 'OK', 'Error') | Out-Null
+        } catch { }
+    } elseif ($Host.Name -eq 'ConsoleHost') {
         Read-Host '按 Enter 键关闭'
     }
     exit 1

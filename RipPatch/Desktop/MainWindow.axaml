@@ -1,0 +1,75 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="RipPatch.Desktop.MainWindow"
+        Title="RipPatch" Width="1440" Height="920" MinWidth="1180" MinHeight="720"
+        WindowStartupLocation="CenterScreen">
+  <Grid RowDefinitions="64,3,*,30" ColumnDefinitions="220,*">
+    <Border Grid.Row="0" Grid.ColumnSpan="2" Background="{DynamicResource RpTopBar}" BorderBrush="{DynamicResource RpStroke}" BorderThickness="0,0,0,1" Padding="22,0">
+      <DockPanel VerticalAlignment="Center">
+        <StackPanel Orientation="Horizontal" Spacing="12">
+          <Image x:Name="BrandIcon" Width="36" Height="36" Stretch="Uniform" />
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Text="RipPatch" FontSize="20" FontWeight="Bold" />
+            <TextBlock x:Name="HeaderTagline" Text="资源工作台" Classes="muted" />
+          </StackPanel>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right" VerticalAlignment="Center">
+          <Button x:Name="ThemeButton" Content="◐ 主题" Classes="ghost small" />
+          <ComboBox x:Name="LanguageCombo" Width="104" MinHeight="30" />
+          <Border Background="{DynamicResource RpPanelRaised}" BorderBrush="{DynamicResource RpStroke}" BorderThickness="1" CornerRadius="14" Padding="12,5">
+            <TextBlock x:Name="HeaderStatus" Text="● 尚未导入" Classes="muted" />
+          </Border>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <ProgressBar x:Name="GlobalProgress" Grid.Row="1" Grid.ColumnSpan="2" Minimum="0" Maximum="100" Height="3" MinHeight="3" CornerRadius="0" IsVisible="False" />
+
+    <Border Grid.Row="2" Grid.Column="0" Background="{DynamicResource RpSideBar}" BorderBrush="{DynamicResource RpStroke}" BorderThickness="0,0,1,0" Padding="12,20">
+      <DockPanel LastChildFill="True">
+        <StackPanel DockPanel.Dock="Top" Spacing="3">
+          <TextBlock x:Name="SideWorkspaceTitle" Text="工作区" Classes="muted" Margin="10,4,0,8" />
+          <Button x:Name="NavWelcome" Classes="nav" Content="⌂  导入游戏" />
+          <Button x:Name="NavBrowse" Classes="nav" Content="▦  资源浏览" />
+          <Button x:Name="NavTree" Classes="nav" Content="▤  资源树" />
+          <Button x:Name="NavExport" Classes="nav" Content="⇩  导出工程" />
+          <Button x:Name="NavLogs" Classes="nav" Content="▤  运行日志" />
+          <TextBlock x:Name="SideConfigTitle" Text="配置" Classes="muted" Margin="10,20,0,8" />
+          <Button x:Name="NavSettings" Classes="nav" Content="⚙  导出设置" />
+          <Button x:Name="NavAbout" Classes="nav" Content="ⓘ  关于" />
+          <Border x:Name="SidePanel" Classes="inset" Margin="0,16,0,0" Padding="12">
+            <StackPanel Spacing="6">
+              <TextBlock x:Name="SidePanelTitle" Text="导入游戏" FontWeight="SemiBold" FontSize="13" />
+              <TextBlock x:Name="SidePanelHint" Text="" Classes="muted" TextWrapping="Wrap" />
+              <TextBlock x:Name="SidePanelFact" Text="" Classes="muted" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+          <Button x:Name="SideResetButton" Content="↻  重置" Classes="ghost small" Margin="0,8,0,0" HorizontalAlignment="Left" />
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom" Spacing="8" Margin="8,0">
+          <Border Background="{DynamicResource RpPanel}" BorderBrush="{DynamicResource RpStroke}" BorderThickness="1" CornerRadius="8" Padding="10">
+            <StackPanel Spacing="3">
+              <TextBlock Text="Avalonia 桌面版" Classes="muted" />
+              <TextBlock x:Name="SideVersion" Text="RipPatch" FontSize="12" Classes="accent" />
+              <TextBlock x:Name="SideHint" Text="本地处理 · 不联网" Classes="muted" TextWrapping="Wrap" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+
+    <ContentControl Grid.Row="2" Grid.Column="1" x:Name="ContentHost" />
+
+    <Border Grid.Row="2" Grid.Column="1" x:Name="ToastBorder" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+            Margin="0,0,24,22" Padding="16,10" CornerRadius="11" Background="{DynamicResource RpPanelRaised}" BorderBrush="{DynamicResource RpAccent}" BorderThickness="1" BoxShadow="0 12 28 -14 #40000000" IsVisible="False" ZIndex="50">
+      <TextBlock x:Name="ToastText" Text="" TextWrapping="Wrap" MaxWidth="520" />
+    </Border>
+
+    <Border Grid.Row="3" Grid.ColumnSpan="2" Background="{DynamicResource RpFooter}" BorderBrush="{DynamicResource RpStroke}" BorderThickness="0,1,0,0" Padding="18,0">
+      <DockPanel VerticalAlignment="Center">
+        <TextBlock x:Name="FooterStatus" Text="就绪" Classes="muted" />
+        <TextBlock x:Name="FooterRight" Text="" Classes="muted" DockPanel.Dock="Right" HorizontalAlignment="Right" />
+      </DockPanel>
+    </Border>
+  </Grid>
+</Window>

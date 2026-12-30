@@ -1,13 +1,12 @@
 # JSON API
 
-The Web UI talks to the backend over HTTP JSON. Kestrel is the only UI host, so
-these endpoints are also the way to script the tool: a plain `curl` against a
-running instance can import a game, watch progress, and export.
+The Avalonia desktop UI talks to the backend over HTTP JSON. Kestrel is hosted
+in-process, and these endpoints are also the way to script the tool: a plain
+`curl` against a running instance can import a game, watch progress, and export.
 
-Photino only provides the window — it loads the same origin the browser does.
-That is deliberate: every behaviour in the UI is reproducible in a normal
-browser while debugging, and nothing is exposed over IPC that isn't an endpoint
-here.
+The desktop shell does not have its own privileged channel: everything it does
+goes through the endpoints documented here, so scripting and debugging use the
+same surface.
 
 ## Base URL and lifetime
 
@@ -15,17 +14,16 @@ here.
 http://127.0.0.1:<port>/
 ```
 
-The port is chosen when the process starts. Two ways to pin it:
+The port is chosen when the process starts. Pass `--port` to pin it:
 
 ```bash
-RipPatch --web --port 5199 --no-open
+RipPatch --port 5199
 ```
 
-`--no-open` keeps the server up without opening a window, which is what the UI
-development loop uses. The banner printed at startup contains the final URL:
+The startup banner contains the final URL:
 
 ```
-WEB_UI_URL=http://127.0.0.1:5199/
+DESKTOP_BACKEND=http://127.0.0.1:5199
 ```
 
 Everything is bound to the loopback interface. There is no authentication
@@ -51,7 +49,7 @@ serves is the game the user just pointed it at.
 
 | Method | Path | Purpose |
 |---|---|---|
-| `GET` | `/api/status` | App version, Unity version, whether a game is loaded, shell kind |
+| `GET` | `/api/status` | App version, Unity version, whether a game is loaded |
 | `GET` | `/api/stats` | Import totals |
 | `GET` | `/api/classes` | Class-name histogram for the left panel |
 | `GET` | `/api/text` | UI string table for the active language |
@@ -62,19 +60,17 @@ serves is the game the user just pointed it at.
 ```json
 {
   "app": "RipPatch",
-  "version": "1.0.2",
+  "version": "1.3.0",
   "unityVersion": "6000.3.21f1",
   "loaded": true,
   "exporting": false,
-  "webView2": "157.0.4341.42",
-  "shell": "browser",
-  "settingsPath": "…\\AssetRipper.Settings.json"
+  "settingsPath": "…\\AssetRipper.Settings.json",
+  "lastExportPath": "D:\\Exports\\MyGame"
 }
 ```
 
-`unityVersion` and `webView2` are `null` when they do not apply (nothing loaded,
-or not running inside WebView2). `exporting` is true while *any* operation runs,
-import included, because the UI disables the same controls for both.
+`unityVersion` is `null` when nothing is loaded. `exporting` is true while *any*
+operation runs, import included, because the UI disables the same controls for both.
 
 `GET /api/stats`
 
@@ -211,8 +207,7 @@ actually produce something for this asset.
 ```
 
 `path` and `pathId` identify the asset exactly like the read endpoints do.
-`outputPath` is a folder; leave it out (or `null`) and the server opens a native
-folder picker — which only works in the desktop window, not in browser mode.
+`outputPath` is a required folder path.
 
 Four optional fields cover the "I need this image in a specific shape" cases:
 
@@ -337,9 +332,7 @@ Titles and descriptions live in the UI string table (`preset.<id>` /
 `POST /api/shell/open-folder`
 
 Opens `path` (falls back to the nearest existing parent when the directory has
-not been created yet). The UI uses this instead of the Photino window IPC,
-because `SendWebMessage` silently drops on some WebView2 builds — which made
-the old "open output folder" button do nothing and log nothing.
+not been created yet). The Avalonia desktop shell uses this endpoint.
 
 ```json
 { "path": "D:\\Exports\\MyGame" }
@@ -482,31 +475,6 @@ Two modes, both capped at 2000 entries:
 ```
 
 Feed `lastSeq` back as `since` to poll incrementally without re-reading history.
-
-### Native dialogs
-
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` | `/api/dialog/folder` | System folder picker |
-| `GET` | `/api/dialog/file` | System file picker |
-
-Optional `title` and `basePath` parameters shape the dialog. These block until
-the user answers or cancels — that is a property of the native dialog, not a
-bug — so a client should not issue another request on the same connection while
-one is open.
-
-```json
-{ "unsupported": false, "canceled": false, "paths": ["E:\\Game"] }
-```
-
-`unsupported: true` means the current environment cannot show a native dialog
-(headless, or no desktop session). The UI falls back to asking for the path
-directly, which is why the field is a first-class part of the response rather
-than an error.
-
-The single-file picker offers one `All files (*.*)` filter. Game inputs come in
-too many shapes (`.exe`, `.assets`, `.bundle`, `.apk`, `.zip`, extension-less
-resource files) for a list of specific extensions to be anything but a trap.
 
 ## Scripted example
 

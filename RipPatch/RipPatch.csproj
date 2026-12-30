@@ -1,12 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
     <PropertyGroup>
-        <OutputType>Exe</OutputType>
+        <!-- GUI subsystem so launching the desktop app never creates a terminal.
+             Console modes attach back to the caller's console in Program.Main. -->
+        <OutputType>WinExe</OutputType>
         <TargetFramework>net11.0</TargetFramework>
         <!-- 产物名：RipPatch.exe（项目名改了，程序集名默认会跟着走，这里显式固定） -->
         <AssemblyName>RipPatch</AssemblyName>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
+        <AvaloniaUseCompiledBindingsByDefault>false</AvaloniaUseCompiledBindingsByDefault>
+        <ApplicationManifest>Desktop\\app.manifest</ApplicationManifest>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 
         <!-- 版本号：1.0.2 修复了两个导出缺陷：
              导出的 wav 头长度字段为 0（Unity 导入失败）、时间戳子目录套层。
@@ -36,8 +41,7 @@
         <Description>RipPatch — turn Unity game assets into a project you can open.</Description>
     </PropertyGroup>
 
-    <!-- exe 图标：资源管理器 / 任务栏 / 固定到开始菜单都用它。
-         ApplicationIcon 只决定 exe 自身的图标；窗口标题栏图标在 WebHost 里单独设。 -->
+    <!-- exe 图标：资源管理器 / 任务栏 / 固定到开始菜单都用它。 -->
     <PropertyGroup>
         <ApplicationIcon>..\Assets\icon.ico</ApplicationIcon>
     </PropertyGroup>
@@ -61,7 +65,18 @@
     <ItemGroup>
       <!-- 窗口图标：运行时从 exe 同目录读取 -->
       <None Include="..\Assets\icon.ico" Link="icon.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <!-- 顶栏品牌标：同一套新图标，运行时从 exe 同目录读取 -->
+      <None Include="..\Assets\icons\icon-128.png" Link="brand-icon.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
+
+    <!-- Target-platform selection: an explicit RID wins; otherwise use the SDK host RID. -->
+    <PropertyGroup>
+        <_RipPatchNativeRid Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</_RipPatchNativeRid>
+        <_RipPatchNativeRid Condition="'$(_RipPatchNativeRid)' == ''">$(NETCoreSdkRuntimeIdentifier)</_RipPatchNativeRid>
+        <_RipPatchNativeOs Condition="$([System.String]::Copy('$(_RipPatchNativeRid)').StartsWith('win'))">win</_RipPatchNativeOs>
+        <_RipPatchNativeOs Condition="$([System.String]::Copy('$(_RipPatchNativeRid)').StartsWith('osx'))">osx</_RipPatchNativeOs>
+        <_RipPatchNativeOs Condition="$([System.String]::Copy('$(_RipPatchNativeRid)').StartsWith('linux'))">linux</_RipPatchNativeOs>
+    </PropertyGroup>
 
     <ItemGroup>
       <PackageReference Include="AssetRipper.Primitives" Version="3.2.0" />
@@ -70,10 +85,18 @@
       <PackageReference Include="Lib.Harmony" Version="3.0.0-rc.13" />
       <!-- Sprite 轮廓生成的三角化：libtess2 的 C# 移植（MIT），对应 Unity 原版的外部依赖 libtess2。 -->
       <PackageReference Include="LibTessDotNet" Version="1.1.15" />
-      <PackageReference Include="NativeFileDialog" Version="1.0.0" />
       <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
-      <!-- 桌面外壳：Photino.NET 只是原生窗口 + WebView2 宿主，界面本身是本地网页。 -->
-      <PackageReference Include="Photino.NET" Version="4.0.16" />
+      <PackageReference Include="Avalonia" Version="12.2.2" />
+      <PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
+      <!-- Semi.Avalonia is the application's control theme (MIT). It is matched to
+           the Avalonia 12.2 line instead of mixing it with Avalonia's Fluent theme. -->
+      <PackageReference Include="Semi.Avalonia" Version="12.2.0" />
+      <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
+      <PackageReference Include="LibVLCSharp" Version="3.10.2" />
+      <PackageReference Include="LibVLCSharp.Avalonia" Version="3.10.2" />
+      <!-- LibVLC native binaries follow the target RID. Linux uses the system libvlc instead of a NuGet native package. -->
+      <PackageReference Include="VideoLAN.LibVLC.Windows" Version="3.0.24" Condition="'$(_RipPatchNativeOs)' == 'win'" />
+      <PackageReference Include="VideoLAN.LibVLC.Mac" Version="3.1.3.2" Condition="'$(_RipPatchNativeOs)' == 'osx'" />
     </ItemGroup>
 
     <!-- 自检测试项目需要访问 internal 类型（Patch 类、Program 等）。 -->
@@ -101,15 +124,7 @@
         <Content Include="Plugins\**\*" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
-        <!-- 新 Web UI 的前端资源（HTML/CSS/JS + 打包好的 Fluent 组件）。
-             必须进输出目录，否则发布后的 exe 找不到界面。
-             TargetPath 把 WebUi\wwwroot\** 平铺成输出里的 wwwroot\**（LinkBase 对 Content 不生效）。 -->
-        <ItemGroup>
-                <None Remove="WebUi\wwwroot\**" />
-                <Content Include="WebUi\wwwroot\**\*" TargetPath="wwwroot\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
-            </ItemGroup>
-
-            <!-- 界面文案：每种语言一个 JSON，运行时读取（不是编译进代码里面）。
+    <!-- 界面文案：每种语言一个 JSON，运行时读取（不是编译进代码里面）。
                  必须进输出目录，否则 exe 只能回退英文。
                  只用文件名做 TargetPath（不带 RecursiveDir），文件才会落在 LocalizedText
                  期望的 exe\Localizations\ 下；子目录里的 json 不随包分发。 -->

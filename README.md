@@ -39,11 +39,11 @@ the exported project is not "opens but won't run" — it can actually be edited 
 > affiliated with the upstream project.
 
 > [!IMPORTANT]
-> **Currently Windows (x64) only — macOS support is in progress.**
-> Releases only ship a `win-x64` package. The launch scripts and some features (folder /
-> file pickers, open output folder, shader decompilation) rely on Windows-only components
-> or native libraries and do not work on macOS yet. Linux is not supported either.
-> Progress will be noted here and in [Releases](https://github.com/hjcsammy/RipPatch/releases).
+> **Windows (x64) is tested and usable; macOS/Linux can be cross-published but are still experimental (no real-hardware verification yet).**
+> Releases currently only ship a `win-x64` package. The default desktop UI is Avalonia. Native media
+> libraries are selected per target RID: LibVLC ships with the Windows and macOS builds, while Linux
+> uses the system libvlc. Treat Linux/macOS builds as test builds for now. Progress will be noted here
+> and in [Releases](https://github.com/hjcsammy/RipPatch/releases).
 
 ## Quick Start
 
@@ -70,15 +70,18 @@ the exe, so digging for the exe there is not the intended way to start it.
 
 ### Building from source
 
-Clone the repo and run:
+Clone the repo and double-click:
 
 ```
-双击 启动.cmd        (or Start.cmd — same file)
+启动.vbs        (or Start.vbs — the same windowless launcher)
 ```
 
 The first run prepares the environment, fetches dependencies and builds (about 2–5 minutes).
-After that it opens the UI directly in a few seconds. If something fails, the window stays open
-with the reason instead of flashing past.
+After that it opens the UI directly in a few seconds. The windowless launcher runs the PowerShell
+script through WScript, so no terminal window is created or left behind; only the RipPatch window
+stays open. If preparation is needed, a short notice appears first, and startup failures are shown
+in a dialog. `启动.cmd` / `Start.cmd` still work: without arguments they delegate to `启动.vbs`;
+with arguments they keep the console attached for CLI output.
 
 Prefer the command line:
 
@@ -88,9 +91,23 @@ Prefer the command line:
 .\tools\arp.ps1 doctor             # diagnostics only, changes nothing
 ```
 
+On macOS / Linux, install the .NET 11 SDK yourself and publish per RID (this also works as a cross-publish from Windows):
+
+```bash
+dotnet publish RipPatch/RipPatch.csproj -c Release -r linux-x64 --self-contained true -o publish/RipPatch-linux-x64
+dotnet publish RipPatch/RipPatch.csproj -c Release -r osx-arm64 --self-contained true -o publish/RipPatch-osx-arm64
+```
+
+Linux needs a system libvlc installation (Debian / Ubuntu: `sudo apt install libvlc-dev vlc-plugin-base`);
+Windows and macOS bring LibVLC in through NuGet. `arp.ps1`'s automatic install/launch flow still assumes a Windows host.
 Full instructions, options and troubleshooting: **[Usage Guide](docs/USAGE.md)** (in Chinese).
 
 ## Features
+
+RipPatch has a single **Avalonia desktop UI** over an in-process backend. It covers import,
+browsing with a thumbnail grid, name/type and full-text search, image/audio/video/3D/font/text
+previews, single-file and batch export, role presets, right-click actions, export health checks,
+logs, settings and about, with English and Chinese UI copy.
 
 ### Browsing and preview
 
@@ -113,7 +130,8 @@ Full instructions, options and troubleshooting: **[Usage Guide](docs/USAGE.md)**
 
 ### Interface
 
-Chinese and English; dark / light / **follow-system** themes; native desktop window or browser mode.
+Both interfaces offer dark / light / **follow-system** themes and language switching; some English
+desktop labels are still being completed.
 
 ## What it fixes
 
@@ -178,9 +196,11 @@ game may need recalibration.
 
 ## Building
 
-> Building and publishing currently target **Windows (`win-x64`) only**: `tools/arp.ps1`
-> is a PowerShell script, and both the publish output and ShaderRipper's embedded native
-> libraries are `win-x64`. macOS support is in progress.
+> **Windows is tested and usable.** `tools/arp.ps1` runs on Windows and publishes `win-x64` by default;
+> pass `-Runtime linux-x64` (or `osx-arm64`, etc.) to cross-publish from a Windows host. On Linux/macOS,
+> use the `dotnet publish` commands above. Native dependencies are selected per RID (macOS uses
+> `VideoLAN.LibVLC.Mac`, Linux uses the system libvlc), but **macOS/Linux have not been run on real
+> hardware yet**; Linux media previews need the system libvlc packages.
 
 Requires the **.NET 11 SDK**. Two dependencies are vendored in-tree; `tools/arp.ps1` pins their versions:
 
@@ -192,6 +212,7 @@ Requires the **.NET 11 SDK**. Two dependencies are vendored in-tree; `tools/arp.
 ```powershell
 .\tools\arp.ps1 build      # install the SDK if needed, fetch deps, compile
 .\tools\arp.ps1 publish    # publish to publish/RipPatch-win-x64/
+.\tools\arp.ps1 publish -Runtime linux-x64   # cross-publish Linux from Windows
 .\tools\arp.ps1 package    # publish + zip (~107 MB, unzip and run)
 dotnet test RipPatch.slnx  # 204 tests
 ```
@@ -209,7 +230,7 @@ RipPatch/
   Sprites/          SpriteUtility + SpriteMeshGenerator ported from Unity
   Shader/           shader exporter
   Api/              JSON endpoints for the UI
-  WebUi/            Photino host + wwwroot frontend (no framework)
+  Desktop/          Avalonia 12 desktop shell (views, API client, OpenGL model preview)
 Assets/             icons (icon.svg / icon.ico / png at each size)
 tools/arp.ps1       one-click: environment check / fetch deps / build / publish / run
 ```
@@ -253,7 +274,7 @@ This project is a modified version of
 | New feature | Single-asset export, with a path guard that refuses to write into or delete your home/desktop/system folders |
 | UI | Thumbnail grid view, 3D model preview, batch export, export type filter, dark / light / follow-system themes |
 | Design/AI features | Text content search, role-based export presets, right-click copy, batch ETA and per-type subfolders |
-| Tooling | `tools/arp.ps1` one-click build, `启动.cmd` launcher, release packaging pipeline |
+| Tooling | `tools/arp.ps1` one-click build, `启动.vbs` / `启动.cmd` launchers, release packaging pipeline |
 | Docs | All READMEs, usage guide, icons |
 
 Copyright in the original code remains with its original author. This project as a whole
@@ -266,7 +287,8 @@ continues to be distributed under **GPL-3.0**.
 - [AssetRipper](https://github.com/AssetRipper/AssetRipper) — asset parsing and project export (GPL-3.0)
 - [ShaderRipper](https://github.com/StArraySharp/ShaderRipper) — shader decompilation (Apache-2.0 with GPL linking exception)
 - [Harmony](https://github.com/pardeike/Harmony) — runtime patching (MIT)
-- [Photino.NET](https://github.com/tryphotino/photino.NET) — native window (Apache-2.0)
-- [Fluent UI](https://github.com/microsoft/fluentui) — UI components (MIT)
+- [Avalonia](https://github.com/AvaloniaUI/Avalonia) — cross-platform desktop UI framework (MIT)
+- [Semi.Avalonia](https://github.com/irihitech/Semi.Avalonia) — desktop control theme (MIT)
+- [LibVLCSharp](https://github.com/videolan/libvlcsharp) / [LibVLC](https://www.videolan.org/vlc/libvlc.html) — audio/video preview (LGPL-2.1+)
 
 The full list with license copies is in [docs/THIRD-PARTY-NOTICES.md](docs/THIRD-PARTY-NOTICES.md).

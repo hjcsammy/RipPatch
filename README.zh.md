@@ -37,10 +37,10 @@ AssetRipper 把游戏资源「搬」成工程，但那是**数据搬运，不是
 > 这是第三方工具，**不是 AssetRipper 的官方版本**，与上游项目没有隶属关系。
 
 > [!IMPORTANT]
-> **目前仅支持 Windows（x64），Mac 平台正在适配中。**
-> 发布版只提供 `win-x64` 安装包，启动脚本与部分功能（选择目录 / 文件、打开输出目录、
-> Shader 反编译）依赖 Windows 专有组件或原生库，在 macOS 上尚不可用。
-> Linux 暂未支持。适配进度会在此处与 [Releases](https://github.com/hjcsammy/RipPatch/releases) 更新。
+> **Windows（x64）已实测可用；macOS / Linux 可交叉发布，但仍属实验性支持（尚未实机验证）。**
+> Releases 里目前只提供 `win-x64` 包。默认桌面界面是 Avalonia；原生媒体库按目标平台选择：
+> Windows / macOS 随包带入 LibVLC，Linux 使用系统 libvlc。请把 Linux / macOS 产物先当作测试版。
+> 适配进度会在此处与 [Releases](https://github.com/hjcsammy/RipPatch/releases) 更新。
 
 ## 快速开始
 
@@ -67,14 +67,16 @@ RipPatch-1.0.0-win-x64\
 
 ### 从源码构建
 
-克隆仓库后运行：
+克隆仓库后双击：
 
 ```
-双击 启动.cmd        （或 Start.cmd，同一个文件）
+启动.vbs        （或 Start.vbs，同一份无窗口启动器）
 ```
 
 第一次双击会自动准备环境、拉取依赖、编译（约 2–5 分钟）；之后再双击直接打开界面（几秒）。
-出错时窗口会停住显示原因，不会一闪而过。
+无窗口启动器通过 WScript 运行隐藏的 PowerShell 脚本，不会创建或留下终端窗口；完成后只出现 RipPatch 窗口。
+首次构建或检测到代码更新时会先弹出准备提示。启动失败会弹出对话框说明原因。
+`启动.cmd` / `Start.cmd` 仍可使用：不带参数时会立即转交 `启动.vbs`，带参数时保留终端输出。
 
 偏好命令行的等价做法：
 
@@ -84,9 +86,22 @@ RipPatch-1.0.0-win-x64\
 .\tools\arp.ps1 doctor             # 只体检，不改动任何东西
 ```
 
-详细步骤、参数与排错见 **[使用指南](docs/USAGE.md)**。
+在 macOS / Linux 上从源码构建需要自己安装 .NET 11 SDK，然后按 RID 发布（在 Windows 上也可以交叉发布）：
+
+```bash
+dotnet publish RipPatch/RipPatch.csproj -c Release -r linux-x64 --self-contained true -o publish/RipPatch-linux-x64
+dotnet publish RipPatch/RipPatch.csproj -c Release -r osx-arm64 --self-contained true -o publish/RipPatch-osx-arm64
+```
+
+Linux 需要系统安装 libvlc（Debian / Ubuntu：`sudo apt install libvlc-dev vlc-plugin-base`）；
+Windows / macOS 的 LibVLC 由 NuGet 包自动带入。`arp.ps1` 的自动安装与启动流程仍以 Windows 为主机。
+详见 **[使用指南](docs/USAGE.md)**。
 
 ## 功能
+
+RipPatch 使用单一的 **Avalonia 桌面界面**，后端在本进程内运行。界面提供导入、资源浏览与
+缩略图网格、名称/类型与全文搜索、图片/音频/视频/3D/字体/文本预览、单文件与批量导出、
+按岗位预设、右键操作、导出体检、日志、设置与关于页面，并支持中英文界面。
 
 ### 浏览与预览
 
@@ -109,7 +124,7 @@ RipPatch-1.0.0-win-x64\
 
 ### 界面
 
-中英双语；深色 / 浅色 / **跟随系统**主题；桌面原生窗口或浏览器模式。
+两个界面都提供深色 / 浅色 / **跟随系统**主题与语言切换；桌面版部分页面的英文文案仍在补齐中。
 
 ## 修复了什么
 
@@ -168,8 +183,10 @@ Sprite 的像素化沿用 AssetStudioMod 的那一套，而不是上游「把 `m
 
 ## 构建
 
-> 构建与发布流程目前只面向 **Windows（`win-x64`）**：`tools/arp.ps1` 是 PowerShell 脚本，
-> 发布产物与 ShaderRipper 内置的原生库都是 `win-x64` 的。macOS 适配中。
+> **Windows 实测可用。** `tools/arp.ps1` 在 Windows 上运行，默认发布 `win-x64`，也可用
+> `-Runtime linux-x64` / `-Runtime osx-arm64` 交叉发布；在 Linux / macOS 上请用上面的
+> `dotnet publish` 命令。原生依赖已按 RID 条件化（macOS 用 `VideoLAN.LibVLC.Mac`，Linux 用系统
+> libvlc），但 **macOS / Linux 还没有在真机上运行验证**；Linux 媒体预览需要系统 libvlc。
 
 需要 **.NET 11 SDK**。两个依赖以子模块引入，版本由 `tools/arp.ps1` 自动锁定：
 
@@ -181,6 +198,7 @@ Sprite 的像素化沿用 AssetStudioMod 的那一套，而不是上游「把 `m
 ```powershell
 .\tools\arp.ps1 build      # 自动补 SDK、拉依赖、编译
 .\tools\arp.ps1 publish    # 发布到 publish/RipPatch-win-x64/
+.\tools\arp.ps1 publish -Runtime linux-x64   # 在 Windows 上交叉发布 Linux 版
 .\tools\arp.ps1 package    # 发布 + 打包 zip（约 107 MB，解压即用）
 dotnet test RipPatch.slnx  # 204 个测试
 ```
@@ -198,7 +216,7 @@ RipPatch/
   Sprites/          移植自 Unity 的 SpriteUtility + SpriteMeshGenerator
   Shader/           shader 导出器
   Api/              UI 的 JSON 端点
-  WebUi/            Photino 宿主 + wwwroot 前端资源（无框架）
+  Desktop/          Avalonia 12 桌面壳（视图、API 客户端、OpenGL 模型预览）
 Assets/             图标（icon.svg / icon.ico / 各尺寸 png）
 tools/arp.ps1       一键：环境检查 / 拉依赖 / 构建 / 发布 / 运行
 ```
@@ -237,7 +255,7 @@ public static void DoSomething(GameData gameData, string outputPath, FileSystem 
 | 新增补丁 | Sprite 归属冲突（同一 sprite 被两张图集引用时导出崩溃）、临时目录清理、LoadedGameData 暴露 |
 | 新增功能 | 单文件导出（含路径护栏，防止误删用户目录）；文本内容搜索、按岗位导出预设、右键复制 |
 | 界面增强 | 缩略图网格视图、3D 模型预览、批量导出（剩余时间 / 分子目录）、导出类型筛选、深/浅/跟随系统主题 |
-| 工具链 | `tools/arp.ps1` 一键构建、`启动.cmd` 启动器、发布打包流程 |
+| 工具链 | `tools/arp.ps1` 一键构建、`启动.vbs` / `启动.cmd` 启动器、发布打包流程 |
 | 文档 | 全部 README / 使用指南 / 图标 |
 
 原有代码的著作权归原作者所有，本项目整体继续以 **GPL-3.0** 分发。
@@ -249,7 +267,8 @@ public static void DoSomething(GameData gameData, string outputPath, FileSystem 
 - [AssetRipper](https://github.com/AssetRipper/AssetRipper) —— 资源解析与工程导出（GPL-3.0）
 - [ShaderRipper](https://github.com/StArraySharp/ShaderRipper) —— shader 反编译（Apache-2.0 + GPL 链接例外）
 - [Harmony](https://github.com/pardeike/Harmony) —— 运行期补丁（MIT）
-- [Photino.NET](https://github.com/tryphotino/photino.NET) —— 原生窗口（Apache-2.0）
-- [Fluent UI](https://github.com/microsoft/fluentui) —— 界面组件（MIT）
+- [Avalonia](https://github.com/AvaloniaUI/Avalonia) —— 跨平台桌面界面框架（MIT）
+- [Semi.Avalonia](https://github.com/irihitech/Semi.Avalonia) —— 桌面界面控件主题（MIT）
+- [LibVLCSharp](https://github.com/videolan/libvlcsharp) / [LibVLC](https://www.videolan.org/vlc/libvlc.html) —— 音频 / 视频预览（LGPL-2.1+）
 
 完整清单与许可副本见 [docs/THIRD-PARTY-NOTICES.md](docs/THIRD-PARTY-NOTICES.md)。

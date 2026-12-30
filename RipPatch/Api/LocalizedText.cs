@@ -165,8 +165,8 @@ internal static class LocalizedText
 	/// 语言文件所在的目录：随程序分发的 <c>Localizations\</c>。
 	///
 	/// <para><b>为什么开发期也读输出目录。</b>文案是运行时读的，改 JSON 后重启 exe
-	/// 就能看到，不需要「刷新界面即可见」的体验，所以不必像 wwwroot 那样回指源码目录。
-	/// 发布包有两种布局（同 <see cref="WebUi.WebHost"/>）：文件平铺在 exe 旁边，
+	/// 就能看到，不需要「刷新界面即可见」的体验。
+	/// 发布包有两种布局：文件平铺在 exe 旁边，
 	/// 或 exe 单独在外、其余运行文件在 <c>bin\</c> 下。</para>
 	/// </summary>
 	private static string ResolveLocalizationDirectory()

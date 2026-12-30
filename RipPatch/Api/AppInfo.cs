@@ -78,7 +78,7 @@ internal static class AppInfo
 
 	/// <summary>
 	/// 许可目录有两种布局：平铺在 exe 旁边，或 exe 在外、其余文件在 bin\ 下
-	/// （和 WebHost 找 wwwroot 的两条路一致）。
+	/// （与整个程序的两种发布布局一致）。
 	/// </summary>
 	private static string? FindLicensesDirectory()
 	{

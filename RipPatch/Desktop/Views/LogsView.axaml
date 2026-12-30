@@ -1,0 +1,27 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="RipPatch.Desktop.Views.LogsView">
+  <Grid RowDefinitions="Auto,*" Margin="32,24,32,24">
+    <StackPanel Spacing="10">
+      <DockPanel>
+        <StackPanel Spacing="4">
+          <TextBlock Text="运行日志" Classes="h1" />
+          <TextBlock x:Name="CountText" Text="显示后端最近的运行记录" Classes="muted" />
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button x:Name="CopyButton" Content="复制全部" Classes="ghost" />
+        </StackPanel>
+      </DockPanel>
+      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+        <TextBox x:Name="FilterBox" PlaceholderText="过滤日志…" />
+        <CheckBox Grid.Column="1" x:Name="AutoScrollCheck" Content="自动滚动" IsChecked="True" VerticalAlignment="Center" />
+        <Button Grid.Column="2" x:Name="ClearButton" Content="清空视图" Classes="ghost" />
+      </Grid>
+    </StackPanel>
+    <Border Grid.Row="1" Classes="card" Padding="4" Margin="0,12,0,0">
+      <ScrollViewer x:Name="LogScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+        <SelectableTextBlock x:Name="LogText" FontFamily="Cascadia Mono,Consolas,monospace" FontSize="12" LineHeight="18" Padding="10" TextWrapping="NoWrap" />
+      </ScrollViewer>
+    </Border>
+  </Grid>
+</UserControl>

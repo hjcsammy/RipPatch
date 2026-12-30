@@ -20,8 +20,6 @@ public sealed record StatusDto(
 	string? UnityVersion,
 	bool Loaded,
 	bool Exporting,
-	string? WebView2,
-	string? Shell,
 	string? SettingsPath,
 	string? LastExportPath);
 
@@ -266,14 +264,6 @@ public sealed record OperationDto(
 	string? FinishedAt,
 	string? Stage = null);
 
-/// <summary>目录/文件对话框的返回值。</summary>
-/// <param name="Unsupported">当前平台/环境不支持原生对话框，前端应退回手输路径。</param>
-/// <param name="Canceled">用户取消。</param>
-public sealed record DialogResultDto(
-	bool Unsupported,
-	bool Canceled,
-	IReadOnlyList<string> Paths);
-
 /// <summary>「打开目录」请求。Path 可以是还不存在的目录，后端会上溯到最近存在的父目录。</summary>
 public sealed record OpenFolderRequest(string? Path);
 
@@ -320,7 +310,7 @@ public sealed record ExportRequest(
 /// </summary>
 /// <param name="Path">资源的 collectionPath（与其它资源端点同一个标识）。</param>
 /// <param name="PathId">资源在集合内的 PathID。</param>
-/// <param name="OutputPath">输出目录；为空时后端弹系统选择框，浏览器模式下返回错误。</param>
+/// <param name="OutputPath">输出目录（必填）。</param>
 /// <param name="Format">
 /// 图片输出格式（png / jpeg / bmp / tga / exr / hdr），不区分大小写。为空 = PNG。
 /// 非图片资源忽略这个字段。
@@ -376,8 +366,7 @@ public sealed record AboutDto(
 	string? LicensesDir,
 	string? Os,
 	string? Arch,
-	string? Runtime,
-	string? WebView2);
+	string? Runtime);
 
 /// <summary>
 /// 检查更新的结果。
@@ -420,7 +409,6 @@ public sealed record OpenUrlResult(bool Opened, string? Url, string? Error);
 [JsonSerializable(typeof(LogEntryDto))]
 [JsonSerializable(typeof(OperationDto))]
 [JsonSerializable(typeof(ClassCountDto))]
-[JsonSerializable(typeof(DialogResultDto))]
 [JsonSerializable(typeof(OpenFolderRequest))]
 [JsonSerializable(typeof(OpenFolderResultDto))]
 [JsonSerializable(typeof(IpcRequest))]

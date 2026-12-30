@@ -1,0 +1,44 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="RipPatch.Desktop.Views.TreePageView">
+  <Grid RowDefinitions="Auto,*" Margin="28,22,28,22">
+    <StackPanel Spacing="4">
+      <DockPanel>
+        <StackPanel Spacing="4">
+          <TextBlock Text="资源树" Classes="h1" />
+          <TextBlock Text="按 bundle 和集合查看资源结构，点击集合或场景行可跳到资源列表。" Classes="muted" FontSize="14" />
+        </StackPanel>
+        <TextBlock x:Name="CountText" DockPanel.Dock="Right" Classes="muted" VerticalAlignment="Center" />
+      </DockPanel>
+    </StackPanel>
+    <Border Grid.Row="1" Classes="card" Padding="8" Margin="0,14,0,0">
+      <Grid>
+        <ListBox x:Name="FileTree" Padding="4" Background="Transparent">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <Grid ColumnDefinitions="24,*" Margin="{Binding Indent}">
+                <Button Grid.Column="0"
+                        Width="22" Height="22"
+                        Padding="0"
+                        Background="Transparent"
+                        BorderThickness="0"
+                        HorizontalContentAlignment="Center"
+                        VerticalContentAlignment="Center"
+                        IsEnabled="{Binding HasChildren}"
+                        Click="OnExpandClick">
+                  <TextBlock Text="{Binding Glyph}" FontSize="12" />
+                </Button>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                  <TextBlock Text="{Binding Name}" TextWrapping="Wrap" />
+                  <TextBlock Text="{Binding CountText}" Classes="muted" FontSize="11"
+                             IsVisible="{Binding HasCount}" VerticalAlignment="Center" />
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock x:Name="EmptyText" Text="尚未导入游戏。" Classes="muted" FontSize="14" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" />
+      </Grid>
+    </Border>
+  </Grid>
+</UserControl>

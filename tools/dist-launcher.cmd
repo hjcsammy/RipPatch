@@ -31,7 +31,7 @@ if not exist "%APP%" (
 )
 
 rem Any arguments are passed through, e.g.:
-rem   RipPatch.cmd --web --port 5199
+rem   RipPatch.cmd --port 5199
 start "" /d "%~dp0RipPatch" "%APP%" %*
 
 endlocal

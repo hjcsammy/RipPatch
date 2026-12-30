@@ -6,7 +6,7 @@
     一个脚本覆盖从零到可用的全部步骤，每一步都自己判断要不要做，
     所以可以反复执行（幂等）：
 
-      环境检查    .NET 11 SDK / WebView2 / 磁盘空间
+      环境检查    .NET 11 SDK / 磁盘空间
       拉取依赖    AssetRipper 2.1.0、ShaderRipper v1.2.6 两个子模块
       构建        dotnet restore + build
       发布        dotnet publish（自包含，可挪到别的机器）
@@ -43,7 +43,7 @@
 
 .EXAMPLE
     .\tools\arp.ps1 publish
-    产出可分发目录 publish\RipPatch-win-x64\。
+    产出可分发目录 publish\RipPatch-<Runtime>\（默认按当前机器 RID 发布）。
 #>
 [CmdletBinding()]
 param(
@@ -77,7 +77,7 @@ param(
     # 发布产物目录（相对仓库根）。
     [string]$PublishDir = 'publish',
 
-    # 跳过的环节，逗号分隔：submodules,sdk,webview2
+    # 跳过的环节，逗号分隔：submodules,sdk
     [string[]]$Skip,
     [switch]$Force,
     [switch]$NoRestore,
@@ -92,6 +92,9 @@ $ErrorActionPreference = 'Stop'
 $script:RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $script:PatcherProject = Join-Path $script:RepoRoot 'RipPatch\RipPatch.csproj'
 $script:Slnx = Join-Path $script:RepoRoot 'RipPatch.slnx'
+$script:TargetIsWindows = $Runtime -like 'win-*'
+$script:TargetExe = if ($script:TargetIsWindows) { 'RipPatch.exe' } else { 'RipPatch' }
+$script:PublishLeaf = "RipPatch-$Runtime"
 
 $script:StepCount = 0
 $script:StepName = ''
@@ -237,22 +240,6 @@ function Get-DotnetInfo([string]$DotnetPath) {
         }
     } catch { }
     return [pscustomobject]$result
-}
-
-function Get-WebView2Version {
-    # 三条路径都查：机器级、当前用户级、非管理员安装的 Enterprise 位置。
-    $keys = @(
-        'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
-        'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}',
-        'HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
-    )
-    foreach ($key in $keys) {
-        try {
-            $value = (Get-ItemProperty -Path $key -ErrorAction Stop).pv
-            if ($value -and $value -ne '0.0.0.0') { return $value }
-        } catch { }
-    }
-    return $null
 }
 
 function Get-DiskFreeGb([string]$Path) {
@@ -694,7 +681,7 @@ function Invoke-Doctor {
     # 2. 系统
     Write-Step '操作系统'
     if (-not (Test-IsWindows)) {
-        Write-Fail "本工程目前只支持 Windows（当前 $($PSVersionTable.OS)）"
+        Write-Fail "arp.ps1 的自动安装/构建/启动流程目前只支持 Windows（当前 $($PSVersionTable.OS)）；macOS / Linux 请按 docs/USAGE.md 直接用 .NET 11 SDK 执行 dotnet publish"
         $ok = $false
     } else {
         Write-Ok "$([Environment]::OSVersion.VersionString) / $([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)"
@@ -741,16 +728,6 @@ function Invoke-Doctor {
         }
     }
 
-    # 5. WebView2（只有桌面界面需要；--web 可以绕过）
-    Write-Step 'WebView2 运行时（桌面界面用）'
-    $wv2 = Get-WebView2Version
-    if ($wv2) {
-        Write-Ok "已安装 $wv2"
-    } else {
-        Write-Warn '未检测到。桌面窗口会自动降级到浏览器模式，也可以用 --web。'
-        Write-Info '安装：https://go.microsoft.com/fwlink/p/?LinkId=2124703'
-    }
-
     # 6. 磁盘
     Write-Step '磁盘空间'
     foreach ($dir in @($script:RepoRoot, $env:USERPROFILE)) {
@@ -766,7 +743,7 @@ function Invoke-Doctor {
 
     # 7. 已有产物
     Write-Step '已有产物'
-    $pub = Join-Path (Join-Path $script:PublishDir 'RipPatch-win-x64') 'RipPatch.exe'
+    $pub = Join-Path (Join-Path $script:PublishDir $script:PublishLeaf) $script:TargetExe
     if (Test-Path -LiteralPath (Join-Path $script:RepoRoot $pub)) {
         Write-Ok "已发布：$pub"
     } else {
@@ -842,9 +819,9 @@ function Invoke-Publish {
     Invoke-Submodules
 
     Write-Step "发布（$Runtime，自包含）"
-    Write-Info '自包含发布：目标机器不需要装 .NET 运行时。首次需要下载 win-x64 运行时包。'
+    Write-Info "自包含发布：目标机器不需要装 .NET 运行时。首次需要下载 $Runtime 运行时包。"
 
-    $outDir = Join-Path $script:RepoRoot (Join-Path $script:PublishDir 'RipPatch-win-x64')
+    $outDir = Join-Path $script:RepoRoot (Join-Path $script:PublishDir $script:PublishLeaf)
     $publishArgs = @(
         'publish', $script:PatcherProject,
         '-c', $Configuration,
@@ -859,7 +836,7 @@ function Invoke-Publish {
     $sw.Stop()
     Assert-DotnetOk $code 'dotnet publish'
 
-    $exe = Join-Path $outDir 'RipPatch.exe'
+    $exe = Join-Path $outDir $script:TargetExe
     if (-not (Test-Path -LiteralPath $exe)) { throw "发布成功但找不到 $exe" }
 
     # 清掉不该进分发包的东西（运行残留的 temp\、调试符号）
@@ -927,12 +904,16 @@ function Invoke-Package {
     #>
     param([switch]$SkipPublish)
 
+    if (-not $script:TargetIsWindows) {
+        throw '目前 package 只生成 Windows 包；Linux / macOS 请先用 publish 生成发布目录，再自行打包。'
+    }
+
     if (-not $SkipPublish) {
         Invoke-Publish
     }
 
     Write-Step '打包 zip'
-    $srcDir = Join-Path $script:RepoRoot (Join-Path $script:PublishDir 'RipPatch-win-x64')
+    $srcDir = Join-Path $script:RepoRoot (Join-Path $script:PublishDir $script:PublishLeaf)
     if (-not (Test-Path -LiteralPath $srcDir)) {
         throw "找不到发布目录 $srcDir，先跑 `arp.ps1 publish`。"
     }
@@ -945,9 +926,9 @@ function Invoke-Package {
         Write-Info "先从包内容里排除 $($pdbFiles.Count) 个 pdb（$pdbMb MB）"
     }
 
-    $version = (Get-Item -LiteralPath (Join-Path $srcDir 'RipPatch.exe')).VersionInfo.ProductVersion
+    $version = (Get-Item -LiteralPath (Join-Path $srcDir $script:TargetExe)).VersionInfo.ProductVersion
     if ([string]::IsNullOrWhiteSpace($version)) { $version = 'dev' }
-    $zipName = "RipPatch-$version-win-x64.zip"
+    $zipName = "RipPatch-$version-$Runtime.zip"
 
     # 每次打包的产物单独放一个目录：release\<版本>\，发布 Release 时也从这个目录取包。
     # 好处：旧版本包不会和新包混在仓库根目录；按版本命名也方便回溯。
@@ -962,13 +943,13 @@ function Invoke-Package {
     $staging = Join-Path ([System.IO.Path]::GetTempPath()) ("rippatch-pack-" + [guid]::NewGuid().ToString('N'))
     try {
         # 分两层：
-        #   RipPatch-<版本>-win-x64\       ← 解压出来的这一层
+        #   RipPatch-<版本>-<Runtime>\     ← 解压出来的这一层
         #     RipPatch.cmd                 ← 双击这个就启动，不用找 exe
         #     RipPatch\                    ← 程序本体（420 个文件）
         #       RipPatch.exe
         # 程序本体必须保持平铺（.NET host 要求），所以只能靠外层放个入口脚本
         # 来避免用户在几百个文件里翻找 exe。
-        $outer = Join-Path $staging "RipPatch-$version-win-x64"
+        $outer = Join-Path $staging "RipPatch-$version-$Runtime"
         $dest = Join-Path $outer 'RipPatch'
         New-Item -ItemType Directory -Path $dest -Force | Out-Null
         # 这里必须用 -Path 而不是 -LiteralPath：要的是通配符展开。
@@ -982,10 +963,12 @@ function Invoke-Package {
 
         # 外层放启动脚本和说明
         $launcherSource = Join-Path $script:RepoRoot 'tools\dist-launcher.cmd'
-        if (Test-Path -LiteralPath $launcherSource) {
-            Copy-Item -LiteralPath $launcherSource -Destination (Join-Path $outer 'RipPatch.cmd') -Force
-        } else {
-            Write-Warn "找不到 tools\dist-launcher.cmd，包里不会有快捷启动脚本"
+        if ($script:TargetIsWindows) {
+            if (Test-Path -LiteralPath $launcherSource) {
+                Copy-Item -LiteralPath $launcherSource -Destination (Join-Path $outer 'RipPatch.cmd') -Force
+            } else {
+                Write-Warn "找不到 tools\dist-launcher.cmd，包里不会有快捷启动脚本"
+            }
         }
 
         $readmeSource = Join-Path $script:RepoRoot 'tools\dist-readme.txt'
@@ -995,7 +978,7 @@ function Invoke-Package {
 
         # 注意：CreateFromDirectory 会把 staging 的「目录名」也写进条目，
         # 于是解压出来是 rippatch-pack-xxx\RipPatch\...，路径又长又随机。
-        # 这里逐条手动写入，让 zip 顶层就是 RipPatch-<版本>-win-x64\。
+        # 这里逐条手动写入，让 zip 顶层就是 RipPatch-<版本>-<Runtime>\。
         #
         # PowerShell 5.1 上 Add-Type 只加 FileSystem 时，ZipArchiveMode 这个枚举
         # 仍然找不到（它在 System.IO.Compression 里），所以两个都要加载。
@@ -1021,7 +1004,7 @@ function Invoke-Package {
     $zipMb = [math]::Round((Get-Item -LiteralPath $zipPath).Length / 1MB, 1)
     Write-Ok "$zipName（$zipMb MB）"
     Write-Info "产物目录：$releaseDir"
-    Write-Info '解压后双击 RipPatch.cmd 即可启动，不需要在几百个文件里找 exe。'
+    if ($script:TargetIsWindows) { Write-Info '解压后双击 RipPatch.cmd 即可启动，不需要在几百个文件里找 exe。' } else { Write-Info "入口文件：RipPatch/$script:TargetExe（Linux 上如无可执行权限，先执行 chmod +x）" }
     Write-Info '整个文件夹要一起分发，不要只给 exe。'
     $script:PackagedZip = $zipPath
 }
@@ -1048,10 +1031,6 @@ function Invoke-Run {
         if ($Only) { $argList += '--only', $Only }
     } elseif ($Only) {
         throw '-Only 会和 0 个输入路径冲突：--only 只用于命令行导出，需要同时给 <游戏> <输出>。'
-    }
-
-    if (-not $GamePath -and -not (Get-WebView2Version)) {
-        Write-Warn '没有 WebView2，窗口会降级到浏览器。'
     }
 
     Write-Banner "启动 RipPatch（$mode）"
@@ -1113,9 +1092,6 @@ function Invoke-Setup {
         if ($hasSdk) { Write-Ok ".NET SDK $($info.Net11SdkVer)" }
     }
     if (-not $hasSdk) { Write-Warn '.NET 11 SDK 未安装，稍后自动补装' }
-    $wv2 = Get-WebView2Version
-    if ($wv2) { Write-Ok "WebView2 $wv2" } else { Write-Warn 'WebView2 未安装，桌面窗口将降级到浏览器（不影响命令行导出）' }
-
     $free = Get-DiskFreeGb $script:RepoRoot
     if ($null -ne $free -and $free -lt 3) {
         throw "磁盘剩余 $free GB，构建至少需要 3 GB。"
@@ -1148,7 +1124,7 @@ function Invoke-Setup {
              $("RipPatch\bin\$Configuration\net11.0\RipPatch.exe")
 
   命令行导出  .\tools\arp.ps1 run "D:\Game" "D:\Export"
-  可分发发布  .\tools\arp.ps1 publish     →  publish\RipPatch-win-x64\
+  可分发发布  .\tools\arp.ps1 publish     →  publish\RipPatch-<Runtime>\
 
   提示        设置文件写在 exe 旁边：AssetRipper.Settings.json（首次运行自动生成）
 "@
@@ -1168,7 +1144,7 @@ RipPatch 一键工具
   setup     环境检查 + 拉子模块 + 构建（默认）
   build     只构建（自动补装 .NET 11 SDK、拉子模块）
   restore   只拉子模块 + NuGet 还原
-  publish   发布自包含目录到 publish\RipPatch-win-x64\
+  publish   发布自包含目录到 publish\RipPatch-<Runtime>\（用 -Runtime 指定平台）
   package   发布并打成可分发的 zip（解压即用）
   run       构建后启动：不给输入 = 桌面界面；给 <输入> <输出> = 命令行导出
   doctor    环境体检
@@ -1177,6 +1153,7 @@ RipPatch 一键工具
 运行参数：
   -Only "Sprite,Texture2D"   命令行导出时只导出指定类型（run 用）
   -Configuration Release     Debug / Release，默认 Release
+  -Runtime linux-x64         publish 的目标 RID（默认当前主机；Windows 上可交叉发布）
   -Skip submodules,sdk       跳过某一步（sdk 表示不自动装 .NET）
   -Force                     子模块目录非空时也强制覆盖 / run 时强制重建
   -NoRestore                 跳过 NuGet 还原（已经还原过时可节省时间）

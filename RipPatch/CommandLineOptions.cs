@@ -1,7 +1,7 @@
 namespace RipPatch;
 
 /// <summary>
-/// 命令行选项解析。只处理 patcher 自己的开关，其余参数原样留给 AssetRipper 的 Web 启动器。
+/// 命令行选项解析。只处理 patcher 自己的开关，其余参数原样留给后续逻辑。
 /// </summary>
 internal static class CommandLineOptions
 {
@@ -10,13 +10,10 @@ internal static class CommandLineOptions
     public const string ShaderAsmOption = "--shader-asm";
     public const string DummyDllOption = "--dummy-dll";
     public const string RemovePackagedDllsOption = "--remove-packaged-dlls";
-        public const string WebOption = "--web";
-        public const string LegacyUiOption = "--legacy-ui";
-        public const string PortOption = "--port";
-        public const string NoOpenOption = "--no-open";
+    public const string PortOption = "--port";
 
-        private const string Usage =
-            """
+    private const string Usage =
+        """
             Usage: RipPatch <input> <output> [options]
 
               --only <Type[,Type...]>   Only export assets whose class name matches
@@ -40,11 +37,7 @@ internal static class CommandLineOptions
 
             Without <input> <output> the desktop UI opens in a native window.
 
-              --web                     Serve the UI and open it in the default browser
-                                        instead of a native window (useful for DevTools).
-              --legacy-ui               Launch the original AssetRipper web UI instead.
               --port <N>                Listen on a fixed port (default: any free port).
-              --no-open                 Do not open a window or browser automatically.
             """;
 
     /// <summary>
@@ -60,6 +53,14 @@ internal static class CommandLineOptions
             {
                 Console.WriteLine(Usage);
                 Environment.Exit(0);
+                return [];
+            }
+
+            if (arg.Equals("--web", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("--legacy-ui", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("--no-open", StringComparison.OrdinalIgnoreCase))
+            {
+                Fail($"{arg} was removed: RipPatch now always opens the desktop UI.");
                 return [];
             }
 
@@ -113,46 +114,28 @@ internal static class CommandLineOptions
                 continue;
             }
 
-                        if (arg.Equals(WebOption, StringComparison.OrdinalIgnoreCase))
-                        {
-                            AppState.OpenUiInBrowser = true;
-                            continue;
-                        }
+            if (arg.Equals(PortOption, StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length || !int.TryParse(args[i + 1], out int port) || port is < 0 or > 65535)
+                {
+                    Fail($"{PortOption} requires a port number (0-65535)");
+                    return [];
+                }
+                AppState.UiPort = port;
+                i++;
+                continue;
+            }
 
-                        if (arg.Equals(LegacyUiOption, StringComparison.OrdinalIgnoreCase))
-                        {
-                            AppState.UseLegacyUi = true;
-                            continue;
-                        }
-
-                        if (arg.Equals(NoOpenOption, StringComparison.OrdinalIgnoreCase))
-                        {
-                            AppState.NoAutoOpen = true;
-                            continue;
-                        }
-
-                        if (arg.Equals(PortOption, StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (i + 1 >= args.Length || !int.TryParse(args[i + 1], out int port) || port is < 0 or > 65535)
-                            {
-                                Fail($"{PortOption} requires a port number (0-65535)");
-                                return [];
-                            }
-                            AppState.UiPort = port;
-                            i++;
-                            continue;
-                        }
-
-                        if (arg.StartsWith(PortOption + "=", StringComparison.OrdinalIgnoreCase))
-                        {
-                            if (!int.TryParse(arg[(PortOption.Length + 1)..], out int port) || port is < 0 or > 65535)
-                            {
-                                Fail($"{PortOption} requires a port number (0-65535)");
-                                return [];
-                            }
-                            AppState.UiPort = port;
-                            continue;
-                        }
+            if (arg.StartsWith(PortOption + "=", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!int.TryParse(arg[(PortOption.Length + 1)..], out int port) || port is < 0 or > 65535)
+                {
+                    Fail($"{PortOption} requires a port number (0-65535)");
+                    return [];
+                }
+                AppState.UiPort = port;
+                continue;
+            }
 
             // 支持 --only=Value 这种写法
             int eq = arg.IndexOf('=');

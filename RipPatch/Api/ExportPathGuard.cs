@@ -8,7 +8,7 @@ namespace RipPatch.Api;
 /// 桌面就会被整个清空——这已经在真实使用中发生过。</para>
 ///
 /// <para>命令行导出走 <see cref="Program.ValidateOutputDirectory"/>（带输入/输出互相包含的检查），
-/// Web UI 的导出以前完全没有校验；这里补上同一类拒绝规则。</para>
+	/// 命令行与界面导出共用这套拒绝规则。</para>
 /// </summary>
 internal static class ExportPathGuard
 {

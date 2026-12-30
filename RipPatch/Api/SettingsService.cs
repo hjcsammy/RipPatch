@@ -12,7 +12,7 @@ namespace RipPatch.Api;
 /// 源生成器从 Razor 式页面生成，只产出 HTML 片段。这里用「键 → 反射 setter」的显式清单，
 /// 前端拿到的是结构化 schema，可以直接渲染成 Fluent 控件，并且带上每个选项的说明。</para>
 ///
-/// <para><b>说明文案从哪来。</b>与原始 WebUI 一一对应：<c>DropDownSetting&lt;T&gt;</c> 子类
+	/// <para><b>说明文案从哪来。</b>与上游设置定义一一对应：<c>DropDownSetting&lt;T&gt;</c> 子类
 /// 里的 <c>GetDisplayName</c>/<c>GetDescription</c>，以及 <c>Localizations/*.json</c> 的原文。
 /// 这里把它们收进 <see cref="LocalizedText"/> 的 <c>opt.*</c> / <c>desc.*</c> 前缀下。</para>
 /// </summary>
@@ -82,7 +82,7 @@ internal static class SettingsService
 
 	/// <summary>
 	/// 枚举项。每个选项都带显示名和说明，前端在选择后立即显示对应说明 ——
-	/// 这正是原始 WebUI 里 <c>option-description</c> 那段的效果。
+	/// 这就是 <c>option-description</c> 那段的效果。
 	/// </summary>
 	private static SettingDto Enum<TEnum>(string key, TEnum value) where TEnum : struct, System.Enum
 	{

@@ -1,0 +1,43 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="RipPatch.Desktop.Views.SettingsView">
+  <ScrollViewer>
+    <StackPanel Margin="32,24,32,32" Spacing="16" MaxWidth="1080" HorizontalAlignment="Left">
+      <DockPanel>
+        <StackPanel Spacing="4">
+          <TextBlock Text="导出设置" Classes="h1" />
+          <TextBlock x:Name="SubtitleText" Text="设置会在下次导入或导出时生效；载入资源后全部后端设置会被锁定。" Classes="muted" FontSize="14" />
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button x:Name="ReloadButton" Content="重新读取" Classes="ghost" />
+          <Button x:Name="SaveButton" Content="保存设置" Classes="cta" />
+        </StackPanel>
+      </DockPanel>
+      <Border Classes="card">
+        <StackPanel Spacing="12">
+          <TextBlock Text="外观" Classes="h2" />
+          <Grid ColumnDefinitions="*,*,*" ColumnSpacing="14">
+            <StackPanel Spacing="5">
+              <TextBlock Text="动画强度" FontWeight="SemiBold" />
+              <ComboBox x:Name="MotionCombo" HorizontalAlignment="Stretch" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Spacing="5">
+              <TextBlock Text="表格密度" FontWeight="SemiBold" />
+              <ComboBox x:Name="DensityCombo" HorizontalAlignment="Stretch" />
+            </StackPanel>
+            <StackPanel Grid.Column="2" Spacing="5">
+              <TextBlock Text="界面字号" FontWeight="SemiBold" />
+              <ComboBox x:Name="FontSizeCombo" HorizontalAlignment="Stretch" />
+            </StackPanel>
+          </Grid>
+          <TextBlock Text="外观设置保存在本机，不会被资源锁定，立即生效。" Classes="muted" />
+        </StackPanel>
+      </Border>
+      <Border x:Name="ReadOnlyBanner" Classes="card" Background="{DynamicResource RpAccentSoft}" IsVisible="False">
+        <TextBlock x:Name="ReadOnlyText" Text="资源已载入，全部设置已锁定。请先到「导入游戏」重置，再修改设置。" TextWrapping="Wrap" />
+      </Border>
+      <TextBlock x:Name="StatusText" Text="" Classes="muted" TextWrapping="Wrap" />
+      <StackPanel x:Name="GroupsHost" Spacing="16" />
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>

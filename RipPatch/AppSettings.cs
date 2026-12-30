@@ -23,7 +23,7 @@ namespace RipPatch;
 internal static class AppSettings
 {
     /// <summary>
-    /// 首次运行生成的推荐配置。命令行与 Web UI 共用，所以两边导出的结果一致。
+	/// 首次运行生成的推荐配置。命令行与桌面界面共用，所以两边导出的结果一致。
     /// </summary>
     public static FullConfiguration LoadOrCreate()
     {

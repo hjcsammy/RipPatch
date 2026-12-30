@@ -1,0 +1,314 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:semi="https://irihi.tech/semi"
+             x:Class="RipPatch.Desktop.App"
+             RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <ResourceDictionary>
+      <Color x:Key="SystemAccentColor">#5367F2</Color>
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Dark">
+          <LinearGradientBrush x:Key="RpBg" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#080C15" Offset="0" />
+            <GradientStop Color="#0B1120" Offset="1" />
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="RpPanel" Color="#111827" />
+          <SolidColorBrush x:Key="RpPanelRaised" Color="#172238" />
+          <SolidColorBrush x:Key="RpStroke" Color="#263550" />
+          <SolidColorBrush x:Key="RpStrokeStrong" Color="#35496B" />
+          <SolidColorBrush x:Key="RpText" Color="#F2F5FC" />
+          <SolidColorBrush x:Key="RpMuted" Color="#94A3BC" />
+          <SolidColorBrush x:Key="RpAccent" Color="#8C9BFF" />
+          <SolidColorBrush x:Key="RpAccentSoft" Color="#268C9BFF" />
+          <SolidColorBrush x:Key="RpAccentHover" Color="#A8B6FF" />
+          <SolidColorBrush x:Key="RpAccentPressed" Color="#7889F2" />
+          <SolidColorBrush x:Key="RpOnAccent" Color="#0A1022" />
+          <SolidColorBrush x:Key="RpGreen" Color="#59D8A7" />
+          <SolidColorBrush x:Key="RpRed" Color="#FF8C9D" />
+          <SolidColorBrush x:Key="RpBlue" Color="#7DB9FF" />
+          <SolidColorBrush x:Key="RpInput" Color="#0D1423" />
+          <SolidColorBrush x:Key="RpInset" Color="#0B111D" />
+          <SolidColorBrush x:Key="RpCodeBg" Color="#0A101B" />
+          <SolidColorBrush x:Key="RpHover" Color="#17243A" />
+          <SolidColorBrush x:Key="RpTopBar" Color="#0A101B" />
+          <SolidColorBrush x:Key="RpSideBar" Color="#0A101B" />
+          <SolidColorBrush x:Key="RpFooter" Color="#080D16" />
+          <LinearGradientBrush x:Key="RpAccentGradient" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#7EA0FF" Offset="0" />
+            <GradientStop Color="#B58CFF" Offset="1" />
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="RpHeroBackground" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#142444" Offset="0" />
+            <GradientStop Color="#17162E" Offset="1" />
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="RpHeroStroke" Color="#2D3D63" />
+          <SolidColorBrush x:Key="RpDangerSoft" Color="#24FF8C9D" />
+          <SolidColorBrush x:Key="RpSuccessSoft" Color="#2059D8A7" />
+
+          <!-- Brand the Semi control theme with the same cool indigo/glass palette. -->
+          <SolidColorBrush x:Key="SemiColorPrimary" Color="#8C9BFF" />
+          <SolidColorBrush x:Key="SemiColorPrimaryPointerover" Color="#A8B6FF" />
+          <SolidColorBrush x:Key="SemiColorPrimaryActive" Color="#7688F5" />
+          <SolidColorBrush x:Key="SemiColorPrimaryDisabled" Color="#445077" />
+          <SolidColorBrush x:Key="SemiColorPrimaryLight" Color="#248C9BFF" />
+          <SolidColorBrush x:Key="SemiColorPrimaryLightPointerover" Color="#348C9BFF" />
+          <SolidColorBrush x:Key="SemiColorPrimaryLightActive" Color="#448C9BFF" />
+          <SolidColorBrush x:Key="SemiColorFocusBorder" Color="#8C9BFF" />
+          <SolidColorBrush x:Key="SemiColorText0" Color="#F2F5FC" />
+          <SolidColorBrush x:Key="SemiColorText1" Color="#D5DEF0" />
+          <SolidColorBrush x:Key="SemiColorText2" Color="#AAB9D0" />
+          <SolidColorBrush x:Key="SemiColorText3" Color="#7E8FA9" />
+          <SolidColorBrush x:Key="SemiColorBackground0" Color="#0B101B" />
+          <SolidColorBrush x:Key="SemiColorBackground1" Color="#111827" />
+          <SolidColorBrush x:Key="SemiColorBackground2" Color="#182238" />
+          <SolidColorBrush x:Key="SemiColorBackground3" Color="#1F2C46" />
+          <SolidColorBrush x:Key="SemiColorBackground4" Color="#273650" />
+          <SolidColorBrush x:Key="SemiColorFill0" Color="#12FFFFFF" />
+          <SolidColorBrush x:Key="SemiColorFill1" Color="#1FFFFFFF" />
+          <SolidColorBrush x:Key="SemiColorFill2" Color="#2EFFFFFF" />
+          <SolidColorBrush x:Key="SemiColorBorder" Color="#26FFFFFF" />
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="Light">
+          <LinearGradientBrush x:Key="RpBg" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#F7F9FF" Offset="0" />
+            <GradientStop Color="#F1F4FB" Offset="1" />
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="RpPanel" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="RpPanelRaised" Color="#F1F5FC" />
+          <SolidColorBrush x:Key="RpStroke" Color="#E0E7F2" />
+          <SolidColorBrush x:Key="RpStrokeStrong" Color="#C9D5E7" />
+          <SolidColorBrush x:Key="RpText" Color="#121A29" />
+          <SolidColorBrush x:Key="RpMuted" Color="#66758C" />
+          <SolidColorBrush x:Key="RpAccent" Color="#4257D6" />
+          <SolidColorBrush x:Key="RpAccentSoft" Color="#1A4257D6" />
+          <SolidColorBrush x:Key="RpAccentHover" Color="#3246C0" />
+          <SolidColorBrush x:Key="RpAccentPressed" Color="#2B3BAA" />
+          <SolidColorBrush x:Key="RpOnAccent" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="RpGreen" Color="#0F8A61" />
+          <SolidColorBrush x:Key="RpRed" Color="#CA2E46" />
+          <SolidColorBrush x:Key="RpBlue" Color="#2563EB" />
+          <SolidColorBrush x:Key="RpInput" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="RpInset" Color="#F6F8FE" />
+          <SolidColorBrush x:Key="RpCodeBg" Color="#F5F8FE" />
+          <SolidColorBrush x:Key="RpHover" Color="#EDF2FF" />
+          <SolidColorBrush x:Key="RpTopBar" Color="#FAFBFE" />
+          <SolidColorBrush x:Key="RpSideBar" Color="#F8FAFE" />
+          <SolidColorBrush x:Key="RpFooter" Color="#F6F8FC" />
+          <LinearGradientBrush x:Key="RpAccentGradient" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#2F51D8" Offset="0" />
+            <GradientStop Color="#7A46D8" Offset="1" />
+          </LinearGradientBrush>
+          <LinearGradientBrush x:Key="RpHeroBackground" StartPoint="0%,0%" EndPoint="100%,100%">
+            <GradientStop Color="#E8EEFF" Offset="0" />
+            <GradientStop Color="#F4EDFF" Offset="1" />
+          </LinearGradientBrush>
+          <SolidColorBrush x:Key="RpHeroStroke" Color="#D7E1FF" />
+          <SolidColorBrush x:Key="RpDangerSoft" Color="#14CA2E46" />
+          <SolidColorBrush x:Key="RpSuccessSoft" Color="#150F8A61" />
+
+          <SolidColorBrush x:Key="SemiColorPrimary" Color="#4257D6" />
+          <SolidColorBrush x:Key="SemiColorPrimaryPointerover" Color="#3246C0" />
+          <SolidColorBrush x:Key="SemiColorPrimaryActive" Color="#2B3BAA" />
+          <SolidColorBrush x:Key="SemiColorPrimaryDisabled" Color="#A9B5EE" />
+          <SolidColorBrush x:Key="SemiColorPrimaryLight" Color="#E8EDFF" />
+          <SolidColorBrush x:Key="SemiColorPrimaryLightPointerover" Color="#DCE4FF" />
+          <SolidColorBrush x:Key="SemiColorPrimaryLightActive" Color="#CAD7FF" />
+          <SolidColorBrush x:Key="SemiColorFocusBorder" Color="#4257D6" />
+          <SolidColorBrush x:Key="SemiColorText0" Color="#121A29" />
+          <SolidColorBrush x:Key="SemiColorText1" Color="#344157" />
+          <SolidColorBrush x:Key="SemiColorText2" Color="#5B6B82" />
+          <SolidColorBrush x:Key="SemiColorText3" Color="#8593A7" />
+          <SolidColorBrush x:Key="SemiColorBackground0" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="SemiColorBackground1" Color="#F7F9FE" />
+          <SolidColorBrush x:Key="SemiColorBackground2" Color="#F1F5FC" />
+          <SolidColorBrush x:Key="SemiColorBackground3" Color="#E9EFF8" />
+          <SolidColorBrush x:Key="SemiColorBackground4" Color="#DFE8F4" />
+          <SolidColorBrush x:Key="SemiColorFill0" Color="#0F0F172A" />
+          <SolidColorBrush x:Key="SemiColorFill1" Color="#170F172A" />
+          <SolidColorBrush x:Key="SemiColorFill2" Color="#240F172A" />
+          <SolidColorBrush x:Key="SemiColorBorder" Color="#1E0F172A" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+      <x:Double x:Key="RpBaseFontSize">14</x:Double>
+    </ResourceDictionary>
+  </Application.Resources>
+  <Application.Styles>
+    <semi:SemiTheme Locale="zh-CN" />
+    <Style Selector="Window">
+      <Setter Property="Background" Value="{DynamicResource RpBg}" />
+      <Setter Property="Foreground" Value="{DynamicResource RpText}" />
+      <Setter Property="FontFamily" Value="Inter,Microsoft YaHei UI,Segoe UI,sans-serif" />
+      <Setter Property="FontSize" Value="14" />
+    </Style>
+    <Style Selector="TextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource RpText}" />
+    </Style>
+    <Style Selector="TextBlock.h1">
+      <Setter Property="FontSize" Value="30" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource RpText}" />
+    </Style>
+    <Style Selector="TextBlock.h2">
+      <Setter Property="FontSize" Value="18" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource RpText}" />
+    </Style>
+    <Style Selector="TextBlock.h3">
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{DynamicResource RpText}" />
+    </Style>
+    <Style Selector="TextBlock.muted">
+      <Setter Property="Foreground" Value="{DynamicResource RpMuted}" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="TextBlock.accent">
+      <Setter Property="Foreground" Value="{DynamicResource RpAccent}" />
+    </Style>
+    <Style Selector="TextBlock.heroAccent">
+      <Setter Property="Foreground" Value="{DynamicResource RpAccentGradient}" />
+    </Style>
+    <Style Selector="SelectableTextBlock">
+      <Setter Property="Foreground" Value="{DynamicResource RpText}" />
+    </Style>
+
+    <Style Selector="Border.card">
+      <Setter Property="Background" Value="{DynamicResource RpPanel}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RpStroke}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="16" />
+      <Setter Property="Padding" Value="20" />
+      <Setter Property="BoxShadow" Value="0 10 28 -18 #30000000" />
+    </Style>
+    <Style Selector="Border.inset">
+      <Setter Property="Background" Value="{DynamicResource RpInset}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RpStroke}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Padding" Value="14" />
+    </Style>
+    <Style Selector="Border.hero">
+      <Setter Property="Background" Value="{DynamicResource RpHeroBackground}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RpHeroStroke}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="22" />
+      <Setter Property="Padding" Value="26,24" />
+    </Style>
+    <Style Selector="Border.eyebrow">
+      <Setter Property="Background" Value="{DynamicResource RpAccentSoft}" />
+      <Setter Property="CornerRadius" Value="20" />
+      <Setter Property="Padding" Value="11,5" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
+    <Style Selector="TextBlock.eyebrowText">
+      <Setter Property="Foreground" Value="{DynamicResource RpAccent}" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="LetterSpacing" Value="0.8" />
+    </Style>
+
+    <Style Selector="Button.nav">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource RpMuted}" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Left" />
+      <Setter Property="Padding" Value="14,10" />
+      <Setter Property="Margin" Value="0,2" />
+      <Setter Property="CornerRadius" Value="11" />
+      <Setter Property="FontSize" Value="14" />
+      <Setter Property="FontWeight" Value="Normal" />
+    </Style>
+    <Style Selector="Button.nav:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RpHover}" />
+      <Setter Property="Foreground" Value="{DynamicResource RpText}" />
+    </Style>
+    <Style Selector="Button.nav.active">
+      <Setter Property="Background" Value="{DynamicResource RpAccentSoft}" />
+      <Setter Property="Foreground" Value="{DynamicResource RpAccent}" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector="Button.nav.active:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RpAccentSoft}" />
+      <Setter Property="Foreground" Value="{DynamicResource RpAccent}" />
+    </Style>
+
+    <Style Selector="Button.cta">
+      <Setter Property="Background" Value="{DynamicResource RpAccent}" />
+      <Setter Property="Foreground" Value="{DynamicResource RpOnAccent}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="17,8" />
+      <Setter Property="MinHeight" Value="35" />
+    </Style>
+    <Style Selector="Button.cta:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RpAccentHover}" />
+      <Setter Property="Foreground" Value="{DynamicResource RpOnAccent}" />
+    </Style>
+    <Style Selector="Button.cta:pressed /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RpAccentPressed}" />
+      <Setter Property="Foreground" Value="{DynamicResource RpOnAccent}" />
+    </Style>
+    <Style Selector="Button.ghost">
+      <Setter Property="Background" Value="{DynamicResource RpPanelRaised}" />
+      <Setter Property="Foreground" Value="{DynamicResource RpText}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RpStroke}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="Padding" Value="13,7" />
+      <Setter Property="MinHeight" Value="33" />
+    </Style>
+    <Style Selector="Button.ghost:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RpHover}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource RpAccent}" />
+      <Setter Property="Foreground" Value="{DynamicResource RpText}" />
+    </Style>
+    <Style Selector="Button.small">
+      <Setter Property="Padding" Value="10,4" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinHeight" Value="28" />
+      <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector="Button.link">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="Foreground" Value="{DynamicResource RpAccent}" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Padding" Value="6,3" />
+      <Setter Property="CornerRadius" Value="7" />
+    </Style>
+    <Style Selector="Button.link:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource RpAccentSoft}" />
+      <Setter Property="Foreground" Value="{DynamicResource RpAccent}" />
+    </Style>
+
+    <Style Selector="ListBox">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="Padding" Value="8,6" />
+      <Setter Property="CornerRadius" Value="7" />
+    </Style>
+    <Style Selector="Window.DensityCompact Border.card">
+      <Setter Property="Padding" Value="14" />
+    </Style>
+    <Style Selector="Window.DensityComfortable Border.card">
+      <Setter Property="Padding" Value="24" />
+    </Style>
+    <Style Selector="Window.DensityCompact Button.nav">
+      <Setter Property="Padding" Value="12,6" />
+      <Setter Property="Margin" Value="0,1" />
+    </Style>
+    <Style Selector="Window.DensityComfortable Button.nav">
+      <Setter Property="Padding" Value="14,12" />
+      <Setter Property="Margin" Value="0,3" />
+    </Style>
+    <Style Selector="Window.DensityCompact ListBoxItem">
+      <Setter Property="Padding" Value="8,3" />
+    </Style>
+    <Style Selector="Window.DensityComfortable ListBoxItem">
+      <Setter Property="Padding" Value="10,8" />
+    </Style>
+  </Application.Styles>
+</Application>

@@ -2,12 +2,18 @@
 rem ===========================================================================
 rem  RipPatch one-click launcher (double-click this file)
 rem
-rem  First run : installs deps and builds (a few minutes)
+rem  First run : installs deps and builds in the background (a few minutes)
 rem  After that: opens the UI directly (a few seconds)
 rem
-rem  Why a .cmd: Windows does not execute .ps1 on double-click, and the default
-rem  execution policy usually blocks it. -ExecutionPolicy Bypass is applied to
-rem  this process only; it does not change any system setting.
+rem  A plain double-click hands off to Start.vbs, which runs through the
+rem  windowless WScript host, so no terminal window stays open. Build status
+rem  is shown by a dialog if preparation is needed. Passing arguments keeps
+rem  the console attached so command-line export output stays visible.
+rem
+rem  Why .cmd + .vbs: Windows does not execute .ps1 on double-click, and the
+rem  default execution policy usually blocks it. Start.vbs starts the script
+rem  through WScript without creating a console. -ExecutionPolicy Bypass is
+rem  applied to that process only; it does not change any system setting.
 rem
 rem  This file is deliberately pure ASCII: a non-ASCII .cmd name or content gets
 rem  mangled by cmd.exe under the OEM code page when handed to powershell -File.
@@ -36,6 +42,11 @@ if not defined LAUNCHER (
     echo.
     pause
     exit /b 1
+)
+
+if "%~1"=="" (
+    start "" "%SystemRoot%\System32\wscript.exe" //nologo "%~dp0Start.vbs"
+    exit /b 0
 )
 
 "%PS%" -NoProfile -ExecutionPolicy Bypass -File "%LAUNCHER%" %*

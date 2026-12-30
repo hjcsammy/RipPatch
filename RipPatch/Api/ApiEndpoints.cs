@@ -8,7 +8,6 @@ using AssetRipper.Processing;
 using AssetRipper.SourceGenerated.Classes.ClassID_189;
 using AssetRipper.SourceGenerated.Extensions;
 using RipPatch;
-using RipPatch.WebUi;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -19,8 +18,7 @@ using System.Runtime.InteropServices;
 namespace RipPatch.Api;
 
 /// <summary>
-/// 新 Web UI 的 JSON 端点。全部挂在 <c>/api</c> 下，与 AssetRipper 原有的 HTML 页面完全隔离，
-/// 所以两边可以同时存在：老 UI 出问题时只需把 Photino 外壳摘掉，Kestrel 还在。
+/// RipPatch 的 JSON 端点，由 Avalonia 桌面版经本机 loopback 调用。全部挂在 <c>/api</c> 下。
 /// </summary>
 internal static class ApiEndpoints
 {
@@ -72,10 +70,7 @@ internal static class ApiEndpoints
 		api.MapGet("/health", GetHealth);
 
 		// ---- 打开目录（给「打开输出目录」按钮用）----
-		// 为什么走 HTTP 而不是窗口 IPC：Photino 的 SendWebMessage 在部分 WebView2 版本上
-		// 会走到 WebView2 的页面「调试接收端」，回执不触发 window message 事件；
-		// 表现就是按钮点了没反应、连日志都没有（IPC 根本没到原生侧）。HTTP 这条路
-		// 前端一定能拿到结果，失败原因也能直接显示在界面上。
+		// 桌面壳通过 HTTP 调这个端点；失败原因能直接返回界面显示。
 		api.MapPost("/shell/open-folder", OpenFolder);
 
 		// ---- 关于 / 检查更新 ----
@@ -94,17 +89,6 @@ internal static class ApiEndpoints
 		// ---- 语言 ----
 		api.MapGet("/text", GetUiText);
 		api.MapPost("/language", SetLanguage);
-
-		// ---- 原生对话框 ----
-		api.MapGet("/dialog/folder", (HttpRequest request) =>
-			Results.Json(DialogService.OpenFolder(
-				request.Query["title"].ToString() is { Length: > 0 } title ? title : LocalizedText.Get("dialog.pickGameFolder"),
-				request.Query["basePath"])));
-		api.MapGet("/dialog/file", (HttpRequest request) =>
-			Results.Json(DialogService.OpenFile(
-				request.Query["title"].ToString() is { Length: > 0 } title ? title : LocalizedText.Get("dialog.pickGameFile"),
-				request.Query["basePath"],
-				request.Query["multi"] == "true")));
 
 		// ---- 设置 ----
 		api.MapGet("/settings", () => Results.Json(SettingsService.Get()));
@@ -151,8 +135,6 @@ internal static class ApiEndpoints
 			UnityVersion: unityVersion,
 			Loaded: GameFileLoader.IsLoaded,
 			Exporting: OperationService.Instance.IsBusy,
-			WebView2: HostEnvironment.WebView2Version,
-			Shell: HostEnvironment.ShellName,
 			SettingsPath: AppSettings.SettingsFilePath,
 			LastExportPath: OperationService.Instance.LastExportPath);
 	}
@@ -174,8 +156,7 @@ internal static class ApiEndpoints
 		LicensesDir: AppInfo.LicensesDirectory,
 		Os: RuntimeInformation.OSDescription.Trim(),
 		Arch: RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
-		Runtime: RuntimeInformation.FrameworkDescription,
-		WebView2: HostEnvironment.WebView2Version);
+		Runtime: RuntimeInformation.FrameworkDescription);
 	#endregion
 
 	#region 资源
@@ -502,17 +483,7 @@ internal static class ApiEndpoints
 		string? output = body.OutputPath;
 		if (string.IsNullOrWhiteSpace(output))
 		{
-			// 没给目录就让用户选：桌面窗口弹系统框，浏览器模式返回 unsupported。
-			DialogResultDto dialog = DialogService.PickOutputFolder(LocalizedText.Get("dialog.pickOutput"));
-			if (dialog.Canceled)
-			{
-				return Results.BadRequest(new { error = "已取消。" });
-			}
-			if (dialog.Unsupported || dialog.Paths.Count == 0)
-			{
-				return Results.BadRequest(new { error = "无法弹出目录选择框，请手动填写输出路径。" });
-			}
-			output = dialog.Paths[0];
+			return Results.BadRequest(new { error = "没有提供输出目录。" });
 		}
 
 		try
@@ -590,8 +561,7 @@ internal static class ApiEndpoints
 	/// <summary>
 	/// 在资源管理器里打开一个目录（「打开输出目录」按钮）。
 	///
-	/// <para><b>为什么不走窗口 IPC。</b>见注册处的注释：IPC 在某些 WebView2 上静默失联，
-	/// 按钮表现为「点了没反应且没有任何日志」。HTTP 一定会有结果，失败原因能回到界面。</para>
+	/// <para>通过普通 HTTP 端点实现，供 Avalonia 桌面壳调用，失败原因能回到界面。</para>
 	///
 	/// <para>目标目录可能还没被创建（或 operation 回报的路径差一层），所以逐级上溯到
 	/// 最近一个存在的目录，并用 <c>explorer.exe</c> 显式打开——路径里有空格或 "+"

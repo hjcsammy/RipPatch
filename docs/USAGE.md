@@ -5,6 +5,9 @@
 本文面向**使用者**。想了解实现原理、补丁写法、代码结构，看 [README](../README.zh.md)；
 想脚本化调用 HTTP 接口，看 [JSON API](json-api.md)。
 
+> **界面说明：** RipPatch 使用 Avalonia 原生桌面界面（下称「桌面版」）。旧的 Web 界面与
+> 浏览器回退入口已移除。
+
 ---
 
 ## 目录
@@ -22,14 +25,16 @@
 
 ## 1. 最快路径
 
-前提：**Windows 10/11 x64**，能上网。
+前提：**Windows 10/11 x64**，能上网。macOS / Linux 目前可交叉发布，但尚未实机验证，见第 7 节。
 
-**双击仓库根目录的 `启动.cmd`**（或 `Start.cmd`，两个是同一份）。
+**双击仓库根目录的 `启动.vbs`**（或 `Start.vbs`，两个是同一份无窗口启动器）。
 
 第一次双击会自动做完：环境检查 → 补装缺失的 .NET 11 SDK → 拉取依赖 → 编译 → 打开界面。
 之后再双击就是直接打开界面，几秒。
 
-出错时窗口不会一闪而过，会停住等你按 Enter，并列出常见原因。
+无窗口启动器通过 WScript 运行隐藏的 PowerShell 脚本，不会创建或留下终端窗口；完成后只出现 RipPatch 窗口。
+首次构建或检测到代码更新时会先弹出准备提示；启动失败会用对话框说明原因。
+`启动.cmd` / `Start.cmd` 也能用：不带参数时会立即转交 `启动.vbs`，命令行带参数时保留终端输出。
 
 > 如果 PowerShell 拦截脚本执行，用这个形式：
 > `powershell -ExecutionPolicy Bypass -File .\启动.ps1`
@@ -43,15 +48,16 @@
 ### 桌面界面（默认）
 
 ```
-双击 启动.cmd
+双击 启动.vbs
 ```
 
 | 步骤 | 操作 |
 |---|---|
-| 导入 | 「选择游戏目录」选游戏根目录，或「选择单个文件」选 `.apk` / `.xapk` / `.assets` 等 |
-| 等待 | 进度条走完 |
-| 检查 | 左侧按类型浏览，右侧看图片 / 模型 / 文本 / 音频 |
-| 导出 | 「导出」→ 选输出目录 → 开始 |
+| 导入 | 左侧「导入游戏」→ 填 / 选游戏目录或单个文件（`.apk` / `.xapk` / `.assets` 等）→「开始导入」 |
+| 等待 | 进度条走完；底部状态显示已载入的 Unity 版本 |
+| 资源浏览 | 左侧「资源浏览」→ 顶部搜索 + 类型下拉 + 上一页 / 下一页；右侧看图片 / 音频 / 3D 模型 / 文本预览与属性 |
+| 导出工程 | 左侧「导出工程」→ 填输出目录和可选类型筛选 →「开始导出」；完成后看摘要 |
+| 日志 / 设置 / 关于 | 左侧对应入口；载入游戏后导入相关设置会锁定，其它设置仍可保存 |
 
 **该选哪一层**——游戏在 `D:\Games\MyGame\`，里面长这样：
 
@@ -85,7 +91,9 @@ MyGame\
 .\tools\arp.ps1 run "D:\Games\MyGame" "D:\Exports" -Only "Sprite*"
 ```
 
-界面的「导出」页里也有同样的筛选，常用类型可以点标签直接选。
+桌面版的「导出工程」页提供同样的类型筛选输入框与常用类型标签。
+
+> 「按岗位导出」与本节末尾的耗时对比都在桌面版中提供。
 
 ### 按岗位导出
 
@@ -125,6 +133,8 @@ MyGame\
 
 ## 3. 浏览与预览
 
+> 桌面版的浏览页提供本节介绍的功能：名称 / 类型搜索、分页与网格、搜内容、预览以及右键操作等。
+
 ### 两种视图
 
 工具栏右侧可切换**列表** / **网格**：
@@ -141,7 +151,7 @@ MyGame\
 - **拖动**旋转，**滚轮**缩放
 - 需要原始文件时点「下载 GLB 模型」
 
-用的是内置的轻量 WebGL 渲染器，不依赖任何第三方库。
+用的是内置的轻量 OpenGL（ANGLE）渲染器，不依赖任何第三方模型查看库。
 压缩或加密过的 mesh 会显示「无法预览」，这时只能下载 GLB 看原文件。
 
 ### 搜索
@@ -166,6 +176,8 @@ MyGame\
 ---
 
 ## 4. 导出单个文件
+
+> 下面的右键单文件导出和批量导出都在桌面版中提供。
 
 在资源列表里**右键**任意一行 →「导出这个文件」。
 
@@ -225,6 +237,8 @@ MyGame\
 
 ## 5. 界面
 
+> 桌面版支持主题与语言切换。
+
 ### 主题
 
 点标题栏右上角的圆形图标循环切换：
@@ -258,18 +272,6 @@ dotnet test RipPatch.Tests --filter LocalizationTests
 ```
 
 它会检查各语言是否缺 key、`{count}` 这类占位符是否与英文一致（写成 `{cout}` 时前端替换不出数字，肉眼几乎看不出来）。
-
-### 浏览器模式
-
-界面同时提供浏览器入口，用于调试或 WebView2 不可用时：
-
-```powershell
-.\tools\arp.ps1 build
-RipPatch\bin\Release\net11.0\RipPatch.exe --web --port 5199 --no-open
-```
-
-启动后会打印 `WEB_UI_URL=http://127.0.0.1:5199/`，用任意浏览器打开即可。
-窗口和浏览器跑的是**同一套代码**，所以界面出问题时可以在这里复现并开 DevTools。
 
 ---
 
@@ -311,7 +313,7 @@ RipPatch\bin\Release\net11.0\RipPatch.exe --web --port 5199 --no-open
 
 注意：
 
-- **整个 `RipPatch\` 文件夹要一起发**，不要只给 exe —— 依赖、`wwwroot` 界面资源、
+- **整个 `RipPatch\` 文件夹要一起发**，不要只给 exe —— 依赖、`Localizations`、
   `licenses` 都在旁边
 - 包内已排除 `.pdb` 调试符号
 - 按 GPL-3.0，分发二进制时**必须一并提供源码**（见 [第三方声明](THIRD-PARTY-NOTICES.md)）
@@ -328,10 +330,7 @@ RipPatch\bin\Release\net11.0\RipPatch.exe --web --port 5199 --no-open
 | 参数 | 作用 |
 |---|---|
 | 无参数 | 打开桌面窗口 |
-| `--web` | 用默认浏览器打开 |
 | `--port 5199` | 固定端口（默认随机） |
-| `--no-open` | 不自动开窗口/浏览器，当后台服务跑 |
-| `--legacy-ui` | 回退到上游原版 Web UI |
 | `--only <类型>` | 只导出指定类型（命令行导出时） |
 | `--only-strict` | 配合 `--only`：只留匹配项，不跟依赖 |
 | `--shader-asm` | 额外导出 DXBC 等原始 shader 子程序 |
@@ -343,10 +342,10 @@ RipPatch\bin\Release\net11.0\RipPatch.exe --web --port 5199 --no-open
 
 | 项 | 要求 | 缺了会怎样 | 怎么补 |
 |---|---|---|---|
-| 系统 | Windows 10 1703+ / 11，x64 | 跑不起来 | — |
+| 系统 | Windows 10 1703+ / 11，x64（已实测）；macOS / Linux 交叉发布产物（实验性，未实机验证） | 跑不起来 | — |
 | PowerShell | 5.1（系统自带） | — | — |
-| .NET SDK | **10.0** | 编译失败 | `arp.ps1` 会自动装，或手动装 |
-| WebView2 运行时 | 任意新版 | 窗口自动降级成浏览器，命令行不受影响 | 装 Edge WebView2 Runtime |
+| .NET SDK | **11.0** | 编译失败 | `arp.ps1` 会自动装，或手动装 |
+| 图形 / 媒体运行库 | 随发布包附带 | 桌面版预览异常 | 重新下载完整发布包，不要只拷 exe |
 | 网络 | 能访问 `github.com`、`api.nuget.org`、`builds.dotnet.microsoft.com` | 拉依赖 / 装 SDK / 还原失败 | 配代理 |
 | 磁盘 | 约 5 GB 空闲 | 编译或发布中断 | — |
 | Git | **不需要** | — | — |
@@ -354,6 +353,26 @@ RipPatch\bin\Release\net11.0\RipPatch.exe --web --port 5199 --no-open
 > 从 GitHub 下载的压缩包没有 `.git`，`git submodule update` 会报
 > `not a git repository`。`arp.ps1` 按版本直接下载源码压缩包铺到子模块目录，
 > 两种情况都适用。
+
+### macOS / Linux（实验性）
+
+当前发布流程在 Windows 上验证；Avalonia 界面、.NET 11 与原生依赖已按目标 RID 做好交叉发布准备，
+但 **macOS / Linux 版本还没有在真实机器上跑过**，请当成测试版。
+
+在装有 **.NET 11 SDK** 的机器（Linux、macOS，或从 Windows 交叉发布）上运行：
+
+```bash
+dotnet publish RipPatch/RipPatch.csproj -c Release -r linux-x64 --self-contained true -o publish/RipPatch-linux-x64
+dotnet publish RipPatch/RipPatch.csproj -c Release -r osx-arm64 --self-contained true -o publish/RipPatch-osx-arm64
+```
+
+- Windows 主机的 `arp.ps1` 也可用 `publish -Runtime linux-x64`（或 `osx-arm64`）交叉发布。
+- **Linux 媒体预览**需要系统 libvlc（Debian / Ubuntu：`sudo apt install libvlc-dev vlc-plugin-base`，
+  或安装 VLC 的对应运行库）。桌面界面的音频 / 视频页在找不到 LibVLC 时会禁用播放并显示原因。
+- **macOS** 的 `VideoLAN.LibVLC.Mac` 会随 `osx-*` 发布自动带入；在 Apple Silicon 上请用 `osx-arm64`。
+- 出版后运行入口在 `publish/RipPatch-<rid>/RipPatch`（没有 `.exe` 后缀）；Linux 如缺可执行权限先
+  `chmod +x`。CLI 导出不依赖桌面窗口。
+- 本次没有修改真正与平台相关的 AssetRipper 上游逻辑；如遇到问题请附系统、架构与运行日志反馈。
 
 ---
 
@@ -373,8 +392,7 @@ RipPatch\bin\Release\net11.0\RipPatch.exe --web --port 5199 --no-open
 | `CS0122: 不可访问` | ShaderRipper 的 `InternalsVisibleTo` 没匹配上程序集名 | 确认用的是 `RipPatch` 这个程序集名 |
 | 导出秒失败：`same key has already been added` | 同一个 Sprite 被两张图集纹理引用 | 已由「Sprite 归属」补丁修复；确认用最新版本 |
 | 导出目录被拒绝 | 护栏：桌面 / 盘符根 / 用户目录 | 换一个专用子文件夹 |
-| 双击 exe 闪退 | 缺 WebView2 | 装 WebView2，或改用 `--web` |
-| 界面空白 | `wwwroot` 没跟 exe 放一起 | 拷整个目录，别只拷 exe |
+| 桌面版打不开 / 闪退 | 没装 .NET 11，或缺了随包的运行库 | 用 `启动.vbs` / 完整发布包；仍不行请附日志反馈 |
 | 导出后 Unity 里脚本全是 `Missing (Mono Script)` | IL2CPP 元数据被加密，或 DLL 被删 | 见 [已知限制](../README.zh.md#已知限制) |
 | 想从头再来 | 产物乱了 | `.\tools\arp.ps1 clean` 后重跑 |
 
@@ -402,7 +420,7 @@ RipPatch\bin\Release\net11.0\RipPatch.exe --web --port 5199 --no-open
 .\tools\arp.ps1 package
 ```
 
-产物在仓库根目录：`RipPatch-<版本>-win-x64.zip`（约 107 MB）。
+产物在仓库根的 `release/<版本>/` 下：`RipPatch-<版本>-<Runtime>.zip`；默认 Windows 为 `RipPatch-<版本>-win-x64.zip`。
 
 版本号在 `RipPatch/RipPatch.csproj` 的 `<Version>` 里改。
 
@@ -415,10 +433,11 @@ git submodule update --init --recursive     # 没有 git 时用源码压缩包�
 dotnet restore RipPatch.slnx
 dotnet build   RipPatch.slnx -c Release
 dotnet publish RipPatch/RipPatch.csproj -c Release -r win-x64 --self-contained true
+dotnet publish RipPatch/RipPatch.csproj -c Release -r linux-x64 --self-contained true
 ```
 
 区别在于它会判断每一步要不要做、缺的环境自动补、出错时说清楚缺什么。
 想读明白某个命令，直接看 [tools/arp.ps1](../tools/arp.ps1)，带中文注释。
 
-> 手动跑上面几条时，确保 `dotnet` 是 **10.0 那个**。机器上同时装了 8.0 时，
+> 手动跑上面几条时，确保 `dotnet` 是 **11.0 那个**。机器上同时装了 8.0 时，
 > PATH 通常指向旧版，会报 `MSB4068` 或 `NETSDK1045`。

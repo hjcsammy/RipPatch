@@ -14,10 +14,10 @@ RipPatch 依 GNU General Public License 第 3 版发布（见 `licenses/LICENSE-
 | [AsmResolver](https://github.com/Washi1337/AsmResolver) | 脚本引用补丁用的 IL 检查 | MIT |
 | [SharpCompress](https://github.com/adamhathcock/sharpcompress) | 压缩包读取 | MIT |
 | [Cpp2IL](https://github.com/SamboyCoding/Cpp2IL) | IL2CPP 元数据与程序集解析 | MIT |
-| [NativeFileDialog](https://github.com/StArraySharp/NativeFileDialog) | 系统文件/目录选择框 | MIT |
-| [Photino.NET](https://github.com/tryphotino/photino.NET) / Photino.Native | 承载 WebView2 界面的原生窗口 | Apache-2.0 |
-| [Microsoft.Web.WebView2](https://learn.microsoft.com/microsoft-edge/webview2/) | 桌面界面的嵌入式浏览器 | Microsoft 条款 |
-| [Fluent UI Web Components](https://github.com/microsoft/fluentui) | 界面组件库（打包进 `wwwroot/lib/fluent.js`） | MIT |
+| [Avalonia](https://github.com/AvaloniaUI/Avalonia) | 跨平台桌面界面（默认桌面壳） | MIT |
+| [Semi.Avalonia](https://github.com/irihitech/Semi.Avalonia) | 默认桌面界面的控件主题 | MIT |
+| [LibVLCSharp](https://github.com/videolan/libvlcsharp) | 音频/视频预览的 .NET 封装 | LGPL-2.1+ |
+| [LibVLC](https://www.videolan.org/vlc/libvlc.html) | 随包附带的媒体播放原生库 | LGPL-2.1+ |
 | [K4os.Compression.LZ4](https://github.com/MiloszKrajewski/K4os.Compression.LZ4) | Unity LZ4 块解压 | MIT |
 | [Antlr4.Runtime.Standard](https://github.com/antlr/antlr4) | ShaderRipper 文法运行时 | BSD-3-Clause |
 | [LibTessDotNet](https://github.com/speps/LibTessDotNet) | Sprite 轮廓三角化 | SGI-B-2.0 |

@@ -11,9 +11,7 @@ RipPatch 1.0.0
   翻找，直接用这个快捷方式就行。
 
   RipPatch.cmd 支持带参数，例如：
-    RipPatch.cmd --web                用浏览器打开界面
     RipPatch.cmd --port 5199          固定端口
-    RipPatch.cmd --web --no-open      只起服务，不自动开窗口
 
 系统要求
 --------
@@ -22,8 +20,8 @@ RipPatch 1.0.0
 
   不需要安装 .NET —— 运行时已经打包在里面了。
 
-  窗口模式需要 WebView2 运行时（Win10/11 一般自带；没有的话程序会
-  自动改用浏览器打开，功能一样）。
+  音频 / 视频预览使用随包的 LibVLC。Linux / macOS 的交叉发布版是实验性支持，
+  尚未在真机上验证；Linux 需要系统 libvlc。
 
 第一次启动
 ----------

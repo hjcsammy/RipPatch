@@ -1,12 +1,10 @@
 using AssetRipper.Export.Configuration;
 using AssetRipper.Export.UnityProjects;
-using AssetRipper.GUI.Web;
 using AssetRipper.Import.Logging;
 using AssetRipper.IO.Files;
 using AssetRipper.Processing;
 using RipPatch.Patching;
 using RipPatch.Patches;
-using RipPatch.WebUi;
 using HarmonyLib;
 
 namespace RipPatch;
@@ -18,6 +16,11 @@ class Program
     [STAThread]
     public static void Main(string[] args)
     {
+        if (args.Length > 0)
+        {
+            ConsoleAttach.ToParent();
+        }
+
         AppDomain.CurrentDomain.UnhandledException += (_, e) =>
         {
             Console.WriteLine(e.ExceptionObject);
@@ -41,18 +44,11 @@ class Program
         }
 
         // GUI 模式：确保设置文件存在（首次运行会写入推荐默认值），
-        // 这样 Web UI 的「设置」页读到的就是同一份配置，而不是内存里的代码默认值。
+        // 这样桌面界面的「设置」页读到的就是同一份配置，而不是内存里的代码默认值。
         AppSettings.LoadOrCreate();
 
-                // --legacy-ui 保留 AssetRipper 原版 Web 界面作为回退；默认走新的 Photino 桌面外壳。
-                if (AppState.UseLegacyUi)
-                {
-                    WebApplicationLauncher.Launch(args);
-                    return;
-                }
-
-                Environment.ExitCode = WebHost.Run(args, browserOnly: AppState.OpenUiInBrowser);
-            }
+        Environment.ExitCode = RipPatch.Desktop.App.Run(args);
+    }
 
     /// <summary>
     /// 命令行导出模式：直接调用 AssetRipper 的导出 API。
