@@ -49,7 +49,7 @@ the exported project is not "opens but won't run" — it can actually be edited 
 
 ### Just want to use it
 
-1. **[Download the latest release](https://github.com/hjcsammy/RipPatch/releases/latest)** (a ~107 MB zip)
+1. **[Download the latest release](https://github.com/hjcsammy/RipPatch/releases/latest)** (a ~261 MB zip)
 2. Extract it anywhere
 3. Double-click **`RipPatch.cmd`**
 
@@ -213,8 +213,8 @@ Requires the **.NET 11 SDK**. Two dependencies are vendored in-tree; `tools/arp.
 .\tools\arp.ps1 build      # install the SDK if needed, fetch deps, compile
 .\tools\arp.ps1 publish    # publish to publish/RipPatch-win-x64/
 .\tools\arp.ps1 publish -Runtime linux-x64   # cross-publish Linux from Windows
-.\tools\arp.ps1 package    # publish + zip (~107 MB, unzip and run)
-dotnet test RipPatch.slnx  # 204 tests
+.\tools\arp.ps1 package    # publish + zip (~261 MB, unzip and run)
+dotnet test RipPatch.slnx  # 201 tests
 ```
 
 > ShaderRipper must be **v1.2.6+**: the shader bridge uses the GrabPass/UsePass fields added

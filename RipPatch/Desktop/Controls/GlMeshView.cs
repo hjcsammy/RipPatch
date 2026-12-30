@@ -443,12 +443,15 @@ void main()
                        $"shaderLanguage={(isEs ? "300 es" : "330 core")} verts={vertexCount} edges={edges.Length / 2}");
     }
 
-    private static float[] ToColumnMajor(Matrix4x4 m) =>
+    // System.Numerics multiplies row vectors, while GLSL consumes a column-vector
+    // matrix from column-major uniform storage. Uploading the rows of m in order
+    // therefore supplies transpose(m) to the shader, matching v * m in managed code.
+    internal static float[] ToColumnMajor(Matrix4x4 m) =>
     [
-        m.M11, m.M21, m.M31, m.M41,
-        m.M12, m.M22, m.M32, m.M42,
-        m.M13, m.M23, m.M33, m.M43,
-        m.M14, m.M24, m.M34, m.M44
+        m.M11, m.M12, m.M13, m.M14,
+        m.M21, m.M22, m.M23, m.M24,
+        m.M31, m.M32, m.M33, m.M34,
+        m.M41, m.M42, m.M43, m.M44
     ];
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)

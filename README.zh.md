@@ -46,7 +46,7 @@ AssetRipper 把游戏资源「搬」成工程，但那是**数据搬运，不是
 
 ### 只想用的话
 
-1. **[下载最新版本](https://github.com/hjcsammy/RipPatch/releases/latest)**（约 107 MB 的 zip）
+1. **[下载最新版本](https://github.com/hjcsammy/RipPatch/releases/latest)**（约 261 MB 的 zip）
 2. 解压到任意目录
 3. 双击 **`RipPatch.cmd`**
 
@@ -199,8 +199,8 @@ Sprite 的像素化沿用 AssetStudioMod 的那一套，而不是上游「把 `m
 .\tools\arp.ps1 build      # 自动补 SDK、拉依赖、编译
 .\tools\arp.ps1 publish    # 发布到 publish/RipPatch-win-x64/
 .\tools\arp.ps1 publish -Runtime linux-x64   # 在 Windows 上交叉发布 Linux 版
-.\tools\arp.ps1 package    # 发布 + 打包 zip（约 107 MB，解压即用）
-dotnet test RipPatch.slnx  # 204 个测试
+.\tools\arp.ps1 package    # 发布 + 打包 zip（约 261 MB，解压即用）
+dotnet test RipPatch.slnx  # 201 个测试
 ```
 
 > ShaderRipper 必须是 **v1.2.6+**：shader 桥接使用了 v1.2.6 新增的 GrabPass/UsePass

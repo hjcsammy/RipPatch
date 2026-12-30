@@ -60,7 +60,7 @@ serves is the game the user just pointed it at.
 ```json
 {
   "app": "RipPatch",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "unityVersion": "6000.3.21f1",
   "loaded": true,
   "exporting": false,

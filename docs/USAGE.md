@@ -306,7 +306,7 @@ dotnet test RipPatch.Tests --filter LocalizationTests
 
 ```powershell
 .\tools\arp.ps1 package
-# → RipPatch-1.3.0-win-x64.zip（约 107 MB）
+# → RipPatch-1.4.0-win-x64.zip（约 261 MB）
 ```
 
 解压后双击 `RipPatch.exe` 即可，**目标机器不需要装 .NET**。
